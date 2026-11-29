@@ -3903,7 +3903,12 @@ authenticated Graph image downloads and inserts those separately."
       (set-marker end nil))))
 
 (defface teams4e-mention
-  '((t (:inherit font-lock-keyword-face :weight bold)))
+  '((((class color) (min-colors 89) (background light))
+     :foreground "#803a78" :weight semi-bold)
+    (((class color) (min-colors 89) (background dark))
+     :foreground "#e0a6db" :weight semi-bold)
+    (((class color)) :foreground "magenta" :weight bold)
+    (t :underline t :weight bold))
   "Face for participant mentions in received messages."
   :group 'teams4e)
 
@@ -3917,7 +3922,7 @@ Do not infer mentions from arbitrary names or @ characters."
           (goto-char start)
           (while (search-forward label end t)
             (add-face-text-property (- (point) (length label)) (point)
-                                    'teams4e-mention t)))))))
+                                    'teams4e-mention)))))))
 
 (defvar teams4e--message-action-keys
   (let ((map (make-sparse-keymap)))

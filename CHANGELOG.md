@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Distinguish participant mentions from author names in the reader, including
+  when the mention appears inside formatted text.
+
 - Show chat membership from headers or the reader with `a P`.
 
 - In a reply draft, `M-.` requests a background Codex Luna suggestion. An

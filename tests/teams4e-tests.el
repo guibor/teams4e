@@ -4929,6 +4929,17 @@
       (search-forward "English")
       (should (eq 'left-to-right (current-bidi-paragraph-direction))))))
 
+(ert-deftest teams4e-reader-mention-color-precedes-renderer-face ()
+  (with-temp-buffer
+    (insert (propertize "Ada" 'face 'teams4e-other-sender) "\n")
+    (let ((body-start (point)))
+      (insert (propertize "Ada" 'face 'link 'shr-url "https://example.test/ada"))
+      (teams4e--highlight-message-mentions
+       '((mentions . (((mentionText . "Ada"))))) body-start (point))
+      (should (eq 'teams4e-other-sender (get-text-property (point-min) 'face)))
+      (should (equal '(teams4e-mention link) (get-text-property body-start 'face)))
+      (should (equal "https://example.test/ada" (get-text-property body-start 'shr-url))))))
+
 (ert-deftest teams4e-reader-redraw-preserves-point-region-and-viewport ()
   (dolist (channel '(nil t))
     (dolist (order '(oldest-first newest-first))

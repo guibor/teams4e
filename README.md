@@ -377,7 +377,9 @@ direction controls are left alone. This is a heuristic, not language parsing.
 Set it to `unicode` for first-strong-character direction, or `hebrew` to prefer
 RTL whenever a prose line contains Hebrew. English runs are never reversed.
 Generated display hints are stripped by ordinary region copying; source text
-and exports are unchanged. Mention styling uses the `teams4e-mention` face.
+and exports are unchanged. In a message body, a tagged name uses a plum or
+lavender accent rather than the author's header face. To change that accent,
+use `M-x customize-face RET teams4e-mention RET`.
 
 Press `f` on a message to forward it. The recipient picker includes the same
 cache-first all-chat directory used by `M`, plus cached people. Choose any
