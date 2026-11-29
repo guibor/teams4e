@@ -14,6 +14,7 @@
 (declare-function evil-insert-state "evil-states" (&optional arg))
 (defvar evil-local-mode)
 (defvar teams4e-compose-edit-mode)
+(autoload 'teams4e-suggest-reply "teams4e-reply-agent" nil t)
 
 (defvar teams4e-compose--register-image nil
   "During immediate send, function mapping a local image path to a hosted ID.")
@@ -157,6 +158,7 @@ display if there is insufficient room to split."
     ;; Elevate only the draft command prefix, not text entry or Vim keys.
     (define-key commands (kbd "C-c") (lookup-key map (kbd "C-c")))
     (define-key commands (kbd "C-<return>") #'teams4e-compose-send)
+    (define-key commands (kbd "M-.") #'teams4e-suggest-reply)
     (define-key commands [remap org-ctrl-c-ctrl-c] #'teams4e-compose-send)
     (setq-local teams4e-compose--command-maps
                 (list (cons 'teams4e-compose-edit-mode commands)))

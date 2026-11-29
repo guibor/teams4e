@@ -306,6 +306,12 @@ in Teams receive formatted text and clickable links, **not raw Org syntax**.
 Recipients do not need Emacs or Org. Org composition uses Emacs's built-in
 exporter; it does not require Pandoc or an AI service.
 
+For an optional second draft, press **`M-.`** in a reply. Select text first
+to give the agent instructions, such as “check the earlier decision and
+suggest a date.” Keep editing while it works. When notified, press `M-.`
+again to review; `C-c C-c` **in the preview** inserts the suggestion without
+sending. See [Composition](USAGE.md#composition) for model and context settings.
+
 In an Org draft, paste a screenshot at point with `C-c C-p`, or choose an
 image file with `C-c i`. Move or remove its Org link before sending; recipients
 see the image in that position. See [Composition](USAGE.md#composition) for

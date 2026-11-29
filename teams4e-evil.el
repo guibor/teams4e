@@ -17,6 +17,15 @@
 (declare-function teams4e-view-analysis-retry "teams4e-companion" ())
 (defvar teams4e-view-analysis-mode-map)
 
+(defconst teams4e--quick-refresh-bindings
+  (list (cons teams4e-recent-mode-map #'teams4e-recent-refresh)
+        (cons teams4e-chat-mode-map #'teams4e-chat-refresh)
+        (cons teams4e-channel-index-mode-map #'teams4e-channel-refresh)
+        (cons teams4e-channel-thread-mode-map #'teams4e-channel-thread-refresh)))
+
+(dolist (binding teams4e--quick-refresh-bindings)
+  (define-key (car binding) (kbd ".") (cdr binding)))
+
 (defun teams4e-evil-refresh-bookmark-bindings ()
   "Repair bookmark-prefix bindings after Evil or Evil Collection reloads."
   (when (featurep 'evil)
@@ -47,6 +56,8 @@
 (add-hook 'teams4e-chat-mode-hook #'teams4e-evil-refresh-bookmark-bindings)
 
 (with-eval-after-load 'evil
+  (dolist (binding teams4e--quick-refresh-bindings)
+    (evil-define-key* '(normal motion) (car binding) (kbd ".") (cdr binding)))
   (with-eval-after-load 'teams4e-companion
     (evil-set-initial-state 'teams4e-view-analysis-mode 'motion)
     (evil-define-key* '(normal motion) teams4e-view-analysis-mode-map

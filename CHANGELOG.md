@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- In a reply draft, `M-.` requests a background Codex Luna suggestion. An
+  active region supplies instructions; review and insert before sending.
+- Press `.` to refresh the active inbox, chat, or channel view in one keystroke.
+
 - Copy all chat names in the filtered headers view as a comma-separated list
   with `a N`, from either the headers or the chat reader.
 

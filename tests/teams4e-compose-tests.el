@@ -2,6 +2,14 @@
 
 (require 'ert)
 (require 'teams4e)
+(require 'teams4e-reply-agent)
+
+(ert-deftest teams4e-refresh-dot-targets-current-view ()
+  (dolist (binding (list (cons teams4e-recent-mode-map #'teams4e-recent-refresh)
+                         (cons teams4e-chat-mode-map #'teams4e-chat-refresh)
+                         (cons teams4e-channel-index-mode-map #'teams4e-channel-refresh)
+                         (cons teams4e-channel-thread-mode-map #'teams4e-channel-thread-refresh)))
+    (should (eq (lookup-key (car binding) ".") (cdr binding)))))
 (when (featurep 'evil) (evil-mode 1))
 
 (defmacro teams4e-compose-test-with-editor (editor &rest body)
@@ -29,6 +37,63 @@
     (should (eq (key-binding "@") #'teams4e-compose-at))
     (when (featurep 'evil) (should (eq evil-state 'insert)))
     (should (memq #'teams4e-compose--save-draft kill-buffer-hook))))
+
+(ert-deftest teams4e-reply-agent-region-as-guidance-and-reviewed-insert ()
+  (save-window-excursion
+    (teams4e-compose-test-with-editor 'org
+      (let* ((transient-mark-mode t)
+             (draft (current-buffer))
+             (teams4e-reply-agent-command
+              '("sh" "-c" "cat >/dev/null; printf 'Suggested answer'"))
+             (window-before (selected-window))
+             (start-agent (symbol-function 'teams4e--suggestion-run))
+             prompt)
+        (insert "Hello\nAsk about timing")
+        (goto-char 7) (push-mark (point-max) t t)
+        (cl-letf (((symbol-function 'teams4e--run-json)
+                   (lambda (args ok &rest _)
+                     (should (member "compose-test" args))
+                     (funcall ok '(((id . "msg") (body . ((content . "Thread context"))))))))
+                  ((symbol-function 'teams4e--suggestion-run)
+                   (lambda (job text command dir)
+                     (setq prompt text)
+                     (funcall start-agent job text command dir))))
+          (call-interactively (key-binding (kbd "M-."))))
+        (should (equal (buffer-string) "Hello\nAsk about timing"))
+        (should (string-match-p "\"selectedGuidance\":\"Ask about timing\"" prompt))
+        (should (string-match-p "Thread context" prompt))
+        (let ((deadline (+ 4 (float-time))))
+          (while (and (not (teams4e-suggestion-preview teams4e--suggestion))
+                      (< (float-time) deadline))
+            (accept-process-output nil 0.03)))
+        (should (eq window-before (selected-window)))
+        (let ((preview (teams4e-suggestion-preview teams4e--suggestion)))
+          (should (buffer-live-p preview))
+          (goto-char (point-min)) (insert "Edited: ")
+          (with-current-buffer preview
+            (should (equal (buffer-string) "Suggested answer"))
+            (teams4e-accept-reply-suggestion)))
+        (should (equal (with-current-buffer draft (buffer-string)) "Edited: Hello\nSuggested answer"))))))
+
+(ert-deftest teams4e-reply-agent-rejects-changed-guidance-and-stale-fetch ()
+  (teams4e-compose-test-with-editor 'org
+    (let ((transient-mark-mode t)
+          (teams4e-reply-agent-command '("cat")) ready)
+      (insert "guidance")
+      (goto-char 1) (push-mark (point-max) t t)
+      (cl-letf (((symbol-function 'teams4e--run-json)
+                 (lambda (_ cb &rest _) (setq ready cb)))
+                ((symbol-function 'teams4e--suggestion-run)
+                 (lambda (&rest _) (ert-fail "Cancelled fetch started a job"))))
+        (teams4e-suggest-reply)
+        (let ((job teams4e--suggestion))
+          (goto-char 2) (insert "changed")
+          (with-temp-buffer
+            (setq teams4e--reviewing-suggestion job)
+            (should-error (teams4e-accept-reply-suggestion) :type 'user-error)))
+        (teams4e-cancel-reply-suggestion)
+        (funcall ready nil)
+        (should-not teams4e--suggestion)))))
 
 (ert-deftest teams4e-compose-org-renders-structure-without-document-wrapper ()
   (teams4e-compose-test-with-editor 'org

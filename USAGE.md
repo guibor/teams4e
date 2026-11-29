@@ -12,6 +12,7 @@ turn the reader into a separate mini-application.
 | --- | --- |
 | `j` / `k` | Next/previous conversation, including from the reader |
 | `RET` or `l` | Open the selected conversation |
+| `.` | Refresh the current Teams inbox, open chat, channel index, or channel thread |
 | `r` or `i` | Queue mark-read |
 | `R` | Reply |
 | `c` or `C` | Compose a new message |
@@ -67,6 +68,29 @@ finishes. You can still navigate and queue actions on other conversations.
 Pending state is memory-only; restarting Emacs does not resume this batch.
 
 ### Composition
+
+**Suggest a reply:** in a chat or channel reply draft, press `M-.`. An active
+region is your instruction to the agent, not text to repeat. For example,
+select “Check what we agreed last week; answer in Hebrew.” Without a region,
+the agent suggests text to insert at point. The request includes the quoted
+message (if any), surrounding draft text, and up to 40 recent messages.
+
+Keep typing. Once notified, `M-.` opens the suggestion; `C-c C-c` in that
+preview inserts it in the draft, replacing the original selected instructions
+only if unchanged. Nothing is sent until you submit the compose buffer.
+`q` closes the preview, `C-u M-.` regenerates, and
+`M-x teams4e-cancel-reply-suggestion` in the draft discards the request.
+
+By default this runs your local `codex exec` in the background with
+`gpt-6-luna`. Customize `teams4e-reply-agent-command` to change the model,
+profile, or executable (UTF-8 prompt on stdin, final reply on stdout).
+Set `teams4e-reply-agent-directory` to your notes workspace. The prompt
+identifies the local Teams SQLite cache and invites targeted read-only lookup
+of related chats and notes, not a bulk export. Actual access depends on the
+CLI's configured tools and permissions, not an already-open Agent Shell.
+Invoking the shortcut discloses the supplied context to your configured
+provider. Use an approved account and read-only tools: the default shell
+sandbox does not restrict the permissions of external MCP services.
 
 In an **Org** draft, use `C-c i` to insert a PNG, JPEG or GIF from disk,
 or `C-c C-p` to paste a screenshot from the clipboard. Both insert an
