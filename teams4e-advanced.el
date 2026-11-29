@@ -3912,6 +3912,66 @@ command creates or reuses the chat and opens a blank draft without sending."
           (message "Added %s to Teams chat"
                    (teams4e--get user 'displayName))))))))
 
+(defvar-local teams4e--roster-request nil)
+
+(defun teams4e--render-roster (title members status)
+  "Display TITLE, MEMBERS and their source STATUS in the roster buffer."
+  (let ((inhibit-read-only t)
+        (rows
+         (mapcar
+          (lambda (member)
+            (let* ((email (or (teams4e--get member 'email)
+                              (teams4e--get member 'mail)
+                              (teams4e--get member 'userPrincipalName)))
+                   (name (or (teams4e--get member 'displayName) email
+                             (teams4e--get member 'userId) "Unknown member")))
+              (concat name (when (teams4e-compose--current-user-member-p member)
+                             " (you)")
+                      (when (and email (not (equal name email)))
+                        (propertize (format "  <%s>" email) 'face 'shadow)))))
+          members)))
+    (erase-buffer)
+    (insert (propertize title 'face 'bold) "\n" status "\n\n")
+    (dolist (row (sort rows #'string-collate-lessp)) (insert row "\n"))
+    (goto-char (point-min))))
+
+(defun teams4e-show-participants ()
+  "Show membership of the chat at point, including people who have not posted."
+  (interactive)
+  (let* ((chat (or (teams4e--chat-at-point) (user-error "Select a Teams chat first")))
+         (id (teams4e--chat-id chat))
+         (title (teams4e--chat-label chat))
+         (cached (or (teams4e--chat-members chat) (teams4e--get chat 'members)))
+         (summary (if (seq-empty-p cached) "No cached participants"
+                    (format "%d cached (possibly incomplete)" (length cached))))
+         (buffer (get-buffer-create "*Teams Participants*"))
+         (request (make-symbol "roster"))
+         (args (list "teams" "chat" "member" "list" "--chatId" id)))
+    (with-current-buffer buffer
+      (special-mode)
+      (setq teams4e--roster-request request)
+      (teams4e--render-roster title cached
+                              (concat summary (if teams4e-offline-mode " | Offline"
+                                                " | Loading membership..."))))
+    (pop-to-buffer buffer)
+    (unless teams4e-offline-mode
+      (teams4e--run-json
+       args
+       (lambda (payload)
+         (when (and (buffer-live-p buffer)
+                    (eq request (buffer-local-value 'teams4e--roster-request buffer)))
+           (let ((members (teams4e--payload-list payload)))
+             (puthash id (or members teams4e--no-members) teams4e--member-cache)
+             (with-current-buffer buffer
+               (teams4e--render-roster title members
+                                       (format "Participants: %d" (length members)))))))
+       (lambda (status detail)
+         (when (and (buffer-live-p buffer)
+                    (eq request (buffer-local-value 'teams4e--roster-request buffer)))
+           (with-current-buffer buffer
+             (teams4e--render-roster title cached (concat summary " | Lookup failed")))
+           (teams4e--report-error args status detail)))))))
+
 (defun teams4e-remove-member ()
   "Select and remove a member from the current group chat."
   (interactive)
@@ -4724,6 +4784,7 @@ Use the full labels in display order, regardless of marks or scroll position."
 
 ;; Keep source reloads useful when this prefix map already exists.
 (define-key teams4e-action-map (kbd "n") #'teams4e-copy-chat-name)
+(define-key teams4e-action-map (kbd "P") #'teams4e-show-participants)
 (define-key teams4e-action-map (kbd "N") #'teams4e-copy-view-chat-names)
 (define-key teams4e-action-map (kbd "f") #'teams4e-forward-message)
 (define-key teams4e-action-map (kbd "F") #'teams4e-forward-to-people)
@@ -4761,6 +4822,7 @@ shared by the terminal Teams client."
              teams4e-toggle-unread-filter)
             ("Export complete Markdown" . teams4e-export-current-thread)
             ("Copy conversation name" . teams4e-copy-chat-name)
+            ("Show chat participants" . teams4e-show-participants)
             ("Copy all chat names in this view" . teams4e-copy-view-chat-names)
             ("Copy complete Markdown" .
              teams4e-copy-current-thread-markdown)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show chat membership from headers or the reader with `a P`.
+
 - In a reply draft, `M-.` requests a background Codex Luna suggestion. An
   active region supplies instructions; review and insert before sending.
 - Press `.` to refresh the active inbox, chat, or channel view in one keystroke.

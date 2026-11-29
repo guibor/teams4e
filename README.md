@@ -422,6 +422,10 @@ recovery, and limitations.
 
 ## Find Or Start Any Chat
 
+To see who belongs to a group, press `a P` on its inbox row or in the open
+chat (`teams4e-show-participants`). The roster includes people who have never
+posted. Offline, it shows the available cached names. Press `q` to return.
+
 Press **`M`** (`M-x teams4e-find-chat`) in the inbox or reader to fuzzy-select
 an existing one-to-one, group, or meeting chat. The chooser appears immediately
 from the private SQLite chat cache and then refreshes the complete account chat

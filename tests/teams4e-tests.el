@@ -6133,4 +6133,38 @@
                    (should (equal args undo)))))
         (call-interactively command)))))
 
+(ert-deftest teams4e-participants-live-and-offline ()
+  (let* ((teams4e-offline-mode nil)
+         (teams4e--member-cache (make-hash-table :test #'equal))
+         (teams4e--connected-user-id "self")
+         (chat '((id . "first") (topic . "First group") (chatType . "group")))
+         (people '(((displayName . "Pat") (email . "pat@example.test") (userId . "self"))
+                   ((displayName . "Pat") (email . "other@example.test"))))
+         calls)
+    (dolist (map (list teams4e-recent-mode-map teams4e-chat-mode-map))
+      (should (eq (lookup-key map (kbd "a P")) #'teams4e-show-participants)))
+    (save-window-excursion
+      (unwind-protect
+          (cl-letf (((symbol-function 'teams4e--chat-at-point) (lambda () chat))
+                    ((symbol-function 'teams4e--run-json)
+                     (lambda (args success failure)
+                       (push (list args success failure) calls))))
+            (teams4e-show-participants)
+            (setq chat '((id . "second") (topic . "Second group") (chatType . "group")))
+            (teams4e-show-participants)
+            (should (equal (caar calls) '("teams" "chat" "member" "list" "--chatId" "second")))
+            (funcall (cadar calls) people)
+            (funcall (cadr (cadr calls)) nil)
+            (with-current-buffer "*Teams Participants*"
+              (should (string-match-p "Participants: 2" (buffer-string)))
+              (should (string-match-p (regexp-quote "Pat (you)  <pat@example.test>") (buffer-string)))
+              (should (string-match-p "other@example.test" (buffer-string))))
+            (let ((teams4e-offline-mode t))
+              (teams4e-show-participants)
+              (with-current-buffer "*Teams Participants*"
+                (should (string-match-p "2 cached.*Offline" (buffer-string)))
+                (should (string-match-p "other@example.test" (buffer-string))))
+              (should (= 2 (length calls)))))
+        (when-let ((buf (get-buffer "*Teams Participants*"))) (kill-buffer buf))))))
+
 ;;; teams4e-tests.el ends here
