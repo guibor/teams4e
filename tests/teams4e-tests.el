@@ -6016,6 +6016,37 @@
     (should (equal '("grace")
                    (mapcar #'teams4e--new-chat-person-identifier result)))))
 
+(ert-deftest teams4e-recipient-merge-enriches-mail-and-id-without-mutating-input ()
+  (let* ((original '((id . nil) (mail . "one@example.test") (displayName . "First")))
+         (merged (teams4e--merge-recipient-users
+                  (list original)
+                  '(((id . "ID1") (mail . "ONE@example.test") (displayName . "Later"))
+                    ((id . "id1") (chatId . "direct"))
+                    ((id . "ID2") (displayName . "First"))))))
+    (should (equal '("ID1" "ID2") (mapcar #'teams4e--new-chat-person-identifier merged)))
+    (should (equal "First" (teams4e--get (car merged) 'displayName)))
+    (should (equal "direct" (teams4e--get (car merged) 'chatId)))
+    (should-not (teams4e--get original 'id))))
+
+(ert-deftest teams4e-recipient-picker-reuses-labels-while-typing ()
+  (let ((builds 0)
+        (builder (symbol-function 'teams4e--new-chat-person-pairs)))
+    (cl-letf (((symbol-function 'teams4e--new-chat-person-pairs)
+               (lambda (people) (cl-incf builds) (funcall builder people)))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _)
+                 (dolist (prefix '("" "A" "Ad")) (all-completions prefix table))
+                 (throw 'quit-picker nil))))
+      (catch 'quit-picker (teams4e--choose-new-chat-people '(((id . "A") (displayName . "Ada")))))
+      (should (= 1 builds)))))
+
+(ert-deftest teams4e-quick-refresh-has-explicit-spacemacs-state-binding ()
+  (skip-unless (require 'evil nil t))
+  (dolist (binding teams4e--quick-refresh-bindings)
+    (dolist (state '(normal motion evilified))
+      (should (eq (lookup-key (evil-get-auxiliary-keymap (car binding) state) (kbd "."))
+                  (cdr binding))))))
+
 (ert-deftest teams4e-known-recipients-include-loaded-group-members ()
   (let ((teams4e--chat-directory
          '(((id . "group") (chatType . "group")

@@ -57,7 +57,8 @@
 
 (with-eval-after-load 'evil
   (dolist (binding teams4e--quick-refresh-bindings)
-    (evil-define-key* '(normal motion) (car binding) (kbd ".") (cdr binding)))
+    ;; Spacemacs can select its own state for read-only buffers.
+    (evil-define-key* '(normal motion evilified) (car binding) (kbd ".") (cdr binding)))
   (with-eval-after-load 'teams4e-companion
     (evil-set-initial-state 'teams4e-view-analysis-mode 'motion)
     (evil-define-key* '(normal motion) teams4e-view-analysis-mode-map

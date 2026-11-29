@@ -3579,17 +3579,28 @@ CHAT-ID records a reusable one-to-one conversation when known."
 
 (defun teams4e--merge-recipient-users (&rest groups)
   "Merge recipient GROUPS without creating another persistent directory."
-  (let (result)
-    (dolist (person (apply #'append groups) (nreverse result))
-      (when (teams4e--new-chat-person-identifier person)
-        (if-let ((existing
-                  (seq-find (lambda (candidate)
-                              (teams4e--same-recipient-person-p candidate person))
-                            result)))
-            (dolist (field person)
-              (when (and (cdr field) (not (teams4e--get existing (car field))))
-                (push (copy-tree field) (cdr existing))))
-          (push (copy-tree person) result))))))
+  (let ((by-id (make-hash-table :test #'equal))
+        (by-mail (make-hash-table :test #'equal))
+        result)
+    (dolist (group groups)
+      (dolist (person group)
+        (let* ((id (when-let ((id (teams4e--get person 'id))) (downcase id)))
+               (mail (when-let ((mail (or (teams4e--get person 'mail)
+                                          (teams4e--get person 'userPrincipalName))))
+                       (downcase mail)))
+               (match (or (and id (gethash id by-id))
+                          (and mail (gethash mail by-mail)))))
+          (when (or id mail)
+            (if match
+                (dolist (field person)
+                  (when (and (cdr field) (not (teams4e--get match (car field))))
+                    (if-let ((cell (assoc (car field) match)))
+                        (setcdr cell (copy-tree (cdr field)))
+                      (nconc match (list (copy-tree field))))))
+              (push (setq match (copy-tree person)) result))
+            (when id (puthash id match by-id))
+            (when mail (puthash mail match by-mail))))))
+    (nreverse result)))
 
 (defun teams4e--known-recipient-users ()
   "Return people already represented in this Emacs session.
@@ -3799,12 +3810,17 @@ creating a new unsent draft."
                  (done (format "Done - create chat (%d selected)" count))
                  (search "Search company directory...")
                  (remove "Remove a selected participant...")
+                 indexed-available pairs labels
                  (collection
                   (completion-table-dynamic
                    (lambda (_input)
-                     (append (mapcar #'car (candidate-pairs))
-                             (when selected (list done remove))
-                             (list search)))))
+                     (unless (and labels (eq available indexed-available))
+                       (setq indexed-available available
+                             pairs (candidate-pairs)
+                             labels (append (mapcar #'car pairs)
+                                            (when selected (list done remove))
+                                            (list search))))
+                     labels)))
                  (choice
                   (string-trim
                    (completing-read
@@ -3812,7 +3828,8 @@ creating a new unsent draft."
                         (format "Add participant [%s]: " (selected-label))
                       "Add participant: ")
                     collection nil nil)))
-                 (person (cdr (assoc choice (candidate-pairs)))))
+                 (person (cdr (assoc choice (if (eq available indexed-available)
+                                                pairs (candidate-pairs))))))
             (cond
              ((and selected (equal choice done))
               (funcall (or callback #'teams4e--create-new-chat-for-people)

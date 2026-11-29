@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Speed up the new-chat recipient picker for large directories by indexing IDs
+  and email addresses and reusing candidate labels while typing.
+- Bind `.` explicitly in Spacemacs's evilified state for the four chat views.
+
 - Distinguish participant mentions from author names in the reader, including
   when the mention appears inside formatted text.
 
