@@ -56,6 +56,7 @@
 (declare-function teams4e-mark-read-later "advanced")
 (declare-function agent-shell-markdown-replace-markup
                   "agent-shell-markdown" (&rest arguments))
+(defvar agent-shell-markdown-table-zebra-stripe)
 (declare-function teams4e-analyze-view "teams4e-companion" ())
 
 (defvar org-capture-templates)
@@ -3885,7 +3886,9 @@ authenticated Graph image downloads and inserts those separately."
         (source (teams4e--directional-message-text
                  (string-trim-right (or markdown "")))))
     (insert source "\n")
-    (let ((end (copy-marker (point) t)))
+    ;; Agent Shell's alternating rows inherit the theme's search highlight.
+    (let ((end (copy-marker (point) t))
+          (agent-shell-markdown-table-zebra-stripe nil))
       (condition-case nil
           (atomic-change-group
             (save-restriction
@@ -5785,8 +5788,10 @@ When COMMAND is nil, delegate to `browse-url'."
                      (string-lines trimmed) "\n")
           "\n\n"))
         ((or 'h1 'h2 'h3 'h4 'h5 'h6)
-         (let ((level (string-to-number (substring (symbol-name tag) 1))))
-           (format "%s %s\n\n" (make-string level ?#) trimmed)))
+         (if (string-empty-p trimmed)
+             ""
+           (let ((level (string-to-number (substring (symbol-name tag) 1))))
+             (format "%s %s\n\n" (make-string level ?#) trimmed))))
         ('attachment "")
         (_ children))))))
 

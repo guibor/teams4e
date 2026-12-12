@@ -5547,6 +5547,24 @@
              (regexp-quote "```elisp\n(message \"hi\")\n```")
              markdown))))
 
+(ert-deftest teams4e-empty-html-headings-do-not-leak-markdown-markers ()
+  (should (equal "### 2. Next steps\n\nCheck results."
+                 (teams4e--html-to-markdown
+                  (concat "<h3><br></h3><h2><span>&nbsp;</span></h2>"
+                          "<h3>2. Next steps</h3><p>Check results.</p>")))))
+
+(ert-deftest teams4e-table-stripes-disabled-only-during-rendering ()
+  (cl-progv '(agent-shell-markdown-table-zebra-stripe) '(t)
+    (let (observed)
+      (cl-letf (((symbol-function 'agent-shell-markdown-replace-markup)
+                 (lambda (&rest _)
+                   (push (symbol-value 'agent-shell-markdown-table-zebra-stripe)
+                         observed))))
+        (with-temp-buffer
+          (teams4e--insert-rendered-markdown "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |")))
+      (should (equal '(nil) observed))
+      (should (symbol-value 'agent-shell-markdown-table-zebra-stripe)))))
+
 (ert-deftest teams4e-rich-message-renderer-renders-in-place ()
   (let ((teams4e-message-renderer 'agent-shell-markdown)
         (teams4e-highlight-code-blocks t)

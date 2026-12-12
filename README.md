@@ -366,8 +366,10 @@ Markdown drafts similarly become HTML on send. They need the Emacs
 `markdown-mode` package and [Pandoc](https://pandoc.org/installing.html).
 The `text` option retains the original plain/direct-HTML editor.
 For rich incoming-message rendering, install [Agent Shell](https://github.com/xenodium/agent-shell);
-its renderer runs locally without starting an agent. Otherwise, reading falls
-back to plain text. [Composition details](USAGE.md#writing-messages).
+its renderer runs locally without starting an agent. Tables keep bold headers
+and column borders without alternating row colors. This does not change
+tables in Agent Shell sessions. Without Agent Shell, Teams4e displays plain
+text. [Composition details](USAGE.md#writing-messages).
 
 Readers use Emacs's Unicode bidirectional display, independently of sender
 labels. The default `teams4e-message-direction` is `contextual`: Hebrew-dominant

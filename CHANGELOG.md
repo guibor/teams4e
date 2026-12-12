@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep rich message tables on the normal reader background and omit empty
+  HTML headings that otherwise appear as stray `###` lines.
+
 - Speed up the new-chat recipient picker for large directories by indexing IDs
   and email addresses and reusing candidate labels while typing.
 - Bind `.` explicitly in Spacemacs's evilified state for the four chat views.
