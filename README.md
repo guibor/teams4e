@@ -386,9 +386,9 @@ use `M-x customize-face RET teams4e-mention RET`.
 Press `f` on a message to forward it. The recipient picker includes the same
 cache-first all-chat directory used by `M`, plus cached people. Choose any
 existing direct, group, or meeting chat; enter an unmatched person to search
-the server; or choose **Choose multiple people (one shared chat)...**. The
-shortcut `a F` goes directly to this picker. Select people one by one, then
-choose **Done** to prepare one forward for the group.
+the server; or choose **Choose multiple people**. The shortcut `a F` goes
+directly to this picker. After **Done**, press `RET` to forward separately
+to each person, or `g` for a shared conversation.
 Explicit older-chat search and email entry remain available. Forwarding opens
 an editable draft and never sends immediately.
 See [forwarding and recipient lookup](USAGE.md#composition).
@@ -450,7 +450,14 @@ Press **`N`** (`M-x teams4e-new-chat`) for a genuinely new conversation. The
 participant chooser opens immediately from people already represented by loaded
 chats and messages, then merges the existing private SQLite recipient cache in
 the background. Pick people one at a time with fuzzy completion, choose
-**Done - create chat**, and optionally name a group. A sender from any cached
+**Done - create chat**, then choose how to deliver to multiple people:
+
+- `RET` or `d`: write once, then use `C-c C-c` to send a separate private
+  message in each person's one-to-one chat.
+- `g`: create one shared group. Everyone sees the same conversation.
+  Enter a group name or leave it blank for an unnamed group.
+
+A sender from any cached
 chat or channel message remains discoverable even when old chat metadata lacks
 membership.
 Free text searches the tenant directory by name; exact email/UPN remains only a

@@ -114,7 +114,7 @@ display if there is insufficient room to split."
                     teams4e-compose--draft-timer teams4e-compose--discarded
                     teams4e-compose--schedule teams4e-compose--outbox-id
                     teams4e-compose--outbox-revision teams4e-compose--outbox-busy
-                    teams4e-compose--window))
+                    teams4e-compose--direct-busy teams4e-compose--window))
   (put variable 'permanent-local t))
 
 (defun teams4e-compose--current-editor ()
@@ -262,7 +262,9 @@ through this synchronous command."
     (when (teams4e-compose--other-draft-buffer target reply)
       (user-error "That draft is already open in another buffer; no metadata replaced"))
     ;; Validate the complete destination and reply ID without sending.
-    (teams4e--send-args target "" reply)
+    (if-let ((chats (plist-get target :direct-chats)))
+        (teams4e--direct-target chats)
+      (teams4e--send-args target "" reply))
     (unless (yes-or-no-p
              (format "Restore saved destination %s [%s]%s and %d attachment(s), keeping this text? "
                      (teams4e--target-label target)

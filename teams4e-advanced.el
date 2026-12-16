@@ -3252,7 +3252,7 @@ Attachment links are included; this does not copy protected attachment bytes."
 ;;;###autoload
 (defun teams4e-forward-message (&optional multiple)
   "Choose a person or chat and compose an editable forward at point.
-With MULTIPLE, start by choosing people for one shared chat.
+With MULTIPLE, choose people and then separate DMs or one shared chat.
 Sending remains explicit with C-c C-c.  Any existing draft for the
 destination is preserved, with the forward appended."
   (interactive "P")
@@ -3281,12 +3281,12 @@ destination is preserved, with the forward appended."
        (message "Forward added to draft; review and send with C-c C-c")))))
 
 (defun teams4e-forward-to-people ()
-  "Pick participants for one shared forward draft, without sending."
+  "Pick participants for a private or shared forward draft, without sending."
   (interactive)
   (teams4e-forward-message t))
 
 (defun teams4e--select-forward-people (callback)
-  "Choose participants, then pass their shared chat to CALLBACK."
+  "Choose participants, then pass their delivery target to CALLBACK."
   (let ((origin (current-buffer)))
     (teams4e--pick-chat-people
      (lambda (people)
@@ -3322,7 +3322,7 @@ destination is preserved, with the forward appended."
   (let* ((search "Search people on server...")
          (older "Find older chat on server...")
          (email "Enter recipient email...")
-         (new-chat "Choose multiple people (one shared chat)...")
+         (new-chat "Choose multiple people (separate DMs or shared chat)...")
          (seen (make-hash-table :test #'equal)) pairs)
     (dolist (person users)
       (let ((id (or (teams4e--get person 'id) (teams4e--get person 'mail))))
@@ -3727,13 +3727,50 @@ search the tenant directory and ask the user to disambiguate only when needed."
         (push canonical teams4e--chat-directory)))
     canonical))
 
+(defun teams4e--separate-dms-p (people)
+  "Ask how to deliver to multiple PEOPLE before making any server change."
+  (and (cdr people)
+       (not (eq ?g (read-char-choice
+                    (format "%d people: [RET/d] separate private DMs, [g] one shared group: "
+                            (length people))
+                    '(?\r ?d ?g))))))
+
+(defun teams4e--resolve-direct-chats (people callback &optional resolved)
+  "Resolve each of PEOPLE to a verified one-to-one chat before composing.
+RESOLVED holds distinct chats in reverse selection order."
+  (if-let ((person (car people)))
+      (teams4e--run-json
+       (list "teams" "chat" "create" "--userId"
+             (teams4e--new-chat-person-identifier person))
+       (lambda (chat)
+         (let ((id (teams4e--chat-id chat)))
+           (unless (and (stringp id) (not (string-empty-p id))
+                        (equal "oneOnOne" (teams4e--get chat 'chatType)))
+             (user-error "Could not verify a private chat; nothing sent"))
+           (unless (seq-find (lambda (item) (equal id (teams4e--chat-id item))) resolved)
+             (teams4e--remember-created-chat chat (list person))
+             (push `((id . ,id) (chatType . "oneOnOne")
+                     (topic . ,(or (teams4e--get person 'displayName)
+                                   (teams4e--new-chat-person-identifier person))))
+                   resolved))
+           (teams4e--resolve-direct-chats (cdr people) callback resolved))))
+    (funcall callback (teams4e--direct-target (nreverse resolved)))))
+
 (defun teams4e--create-chat-for-people (people callback)
-  "Create or reuse a chat for PEOPLE and pass it to CALLBACK."
+  "Pass a private delivery target or an explicitly shared chat to CALLBACK."
   (unless people (user-error "Choose at least one Teams participant"))
+  (if (teams4e--separate-dms-p people)
+      (progn
+        (message "Opening separate private chats...")
+        (teams4e--resolve-direct-chats people callback))
+    (teams4e--create-single-chat people callback)))
+
+(defun teams4e--create-single-chat (people callback)
+  "Create one chat for PEOPLE and pass it to CALLBACK."
   (let* ((identifiers
           (mapcar #'teams4e--new-chat-person-identifier people))
          (topic (if (> (length people) 1)
-                    (string-trim (read-string "Group topic (optional): "))
+                    (string-trim (read-string "Shared group name (blank for unnamed): "))
                   ""))
          (args '("teams" "chat" "create")))
     (dolist (identifier identifiers)
@@ -3849,7 +3886,7 @@ creating a new unsent draft."
 
 ;;;###autoload
 (defun teams4e-new-chat ()
-  "Create a genuinely new direct or group chat through fuzzy person completion.
+  "Compose separate direct messages or create a shared group chat.
 
 Known participants appear immediately, then the existing private cache joins
 in the background.  Select people one at a time and choose Done; free names
@@ -3874,20 +3911,19 @@ command creates or reuses the chat and opens a blank draft without sending."
         (lambda (_status _detail) nil))))))
 
 (defun teams4e-create-chat (participants topic)
-  "Create a new chat with comma-separated PARTICIPANTS and optional TOPIC."
+  "Create a chat with comma-separated PARTICIPANTS and optional TOPIC.
+Interactively, ask before putting several people into one shared group."
   (interactive
-   (list (read-string "Participant emails or user IDs (comma-separated): ")
-         (read-string "Group topic (optional): ")))
+   (list (read-string "Participant emails or user IDs (comma-separated): ") :choose))
   (teams4e--require-online)
-  (let ((args (list "teams" "chat" "create"
-                    "--userEmails" participants)))
-    (unless (string-empty-p (string-trim topic))
-      (setq args (append args (list "--topic" topic))))
-    (teams4e--run-json
-     args
-     (lambda (chat)
-       (message "Created Teams chat")
-       (teams4e-open-chat chat)))))
+  (let ((ids (split-string participants "[,;]" t "[ \t]+")))
+    (if (and (eq topic :choose) (cdr ids))
+        (teams4e--create-new-chat-for-people
+         (mapcar (lambda (id) `((id . ,id) (displayName . ,id))) ids))
+      (let ((args (list "teams" "chat" "create" "--userEmails" participants)))
+        (when (and (stringp topic) (not (string-blank-p topic)))
+          (setq args (append args (list "--topic" topic))))
+        (teams4e--run-json args #'teams4e-open-chat)))))
 
 (defun teams4e-set-topic (topic)
   "Set TOPIC for the current group chat."
@@ -4116,8 +4152,10 @@ command creates or reuses the chat and opens a blank draft without sending."
                          (teams4e--message-body reply))
                         70 nil nil "...")))))
     (setq header-line-format
-          (format "%sTo: %s [%s] - %d attachment%s, %d mention%s - C-c C-c send"
+          (format "%sTo: %s%s [%s] - %d attachment%s, %d mention%s - C-c C-c send"
                 (or reply-label "")
+                (if (equal "group" (teams4e--get teams4e-compose--target 'chatType))
+                    "Shared group: " "")
                 (teams4e--target-label
                  teams4e-compose--target)
                 (if (eq teams4e-compose--editor 'text)
@@ -4139,6 +4177,12 @@ command creates or reuses the chat and opens a blank draft without sending."
   "Return minimal reopen metadata for the current compose target."
   (let ((target teams4e-compose--target))
     (cond
+     ((plist-get target :direct-chats)
+      `((kind . "separateDMs")
+        (key . ,(plist-get target :direct-key))
+        (chats . ,(vconcat (plist-get target :direct-chats)))
+        (uncertain . ,(plist-get target :uncertain))
+        (label . ,(teams4e--target-label target))))
      ((teams4e--chat-id target)
       `((kind . "chat")
         (chatId . ,(teams4e--chat-id target))
@@ -4361,6 +4405,10 @@ command creates or reuses the chat and opens a blank draft without sending."
 (defun teams4e-compose--record-target (record)
   "Reconstruct a compose target from draft RECORD."
   (pcase (teams4e--get record 'kind)
+    ("separateDMs"
+     (teams4e--direct-target (teams4e--get record 'chats)
+                             (teams4e--get record 'key)
+                             (teams4e--get record 'uncertain)))
     ("chat"
      (let ((chat-id (teams4e--get record 'chatId))
            (label (teams4e--get record 'label)))

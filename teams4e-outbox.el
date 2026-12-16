@@ -81,6 +81,8 @@ already claimed send. No OS service, OpenClaw job or credentials are installed."
 (defun teams4e-outbox--choose-time (explicit &optional submit)
   "Set the current draft's time; EXPLICIT prompts, SUBMIT also enqueues."
   (unless (teams4e-compose-p) (user-error "Open a Teams composer first"))
+  (when (plist-get teams4e-compose--target :direct-chats)
+    (user-error "Schedule private messages individually; draft retained"))
   (when teams4e-compose--outbox-busy (user-error "Scheduling is already in progress"))
   (let ((spec (teams4e-outbox--spec explicit)) (buffer (current-buffer)))
     (setq teams4e-compose--outbox-busy t)
@@ -133,6 +135,8 @@ Only C-c C-c commits the schedule. The ordinary draft editor is retained."
 (defun teams4e-outbox-submit ()
   "Freeze source, rendered body and recipient in the durable local outbox."
   (interactive)
+  (when (plist-get teams4e-compose--target :direct-chats)
+    (user-error "Schedule private messages individually; draft retained"))
   (unless (and (teams4e-compose-p) teams4e-compose--schedule)
     (user-error "Choose a schedule first with C-c C-s or C-c C-t"))
   (when teams4e-compose--outbox-busy (user-error "Scheduling is already in progress"))

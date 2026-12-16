@@ -122,10 +122,9 @@ The forwarding picker uses the cache-first complete chat directory, not only the
 current inbox or bookmark, and combines it with people from the existing private
 SQLite cache. Duplicate names show addresses and IDs. Type a missing name and
 press `RET` to search the tenant directory. To forward to several people,
-press **`a F`** on the message, or choose **Choose multiple people (one shared
-chat)...** from `f`. Select each person with `RET`, then choose **Done**.
-Leave the optional group topic blank or give it a name. This opens **one shared
-chat draft**, not separate private messages. Review it and send with `C-c C-c`.
+press **`a F`** on the message, or choose **Choose multiple people** from `f`.
+Select each person with `RET`, then choose **Done**. Press `RET` for separate
+private DMs or `g` for one shared group. Review the draft and send with `C-c C-c`.
 To use an existing named group instead, pick its chat directly with `f`.
 
 Directory access and chat creation still depend on tenant permissions; no new
@@ -253,13 +252,23 @@ directory. The chooser starts immediately from SQLite and refreshes all Graph
 chat pages in the background. `C-u M` waits for that refresh first. A free value
 not found in a cold cache falls back to exhaustive server search.
 
-Use `N` for a new chat. Select one or several comma-separated people. Cached
+Use `N` for a new chat. Select people one at a time, then choose **Done**. Cached
 people complete immediately; free names search the tenant directory; exact
-email/UPN input is accepted as a fallback. A group can have an optional topic.
-The resulting conversation opens as a blank unsent draft.
+email/UPN input is accepted as a fallback. For multiple people:
+
+- `RET` or `d` opens one draft labeled **Separate DMs**. `C-c C-c` sends the
+  same message privately to each person, in order. Scheduling requires
+  individual drafts.
+- `g` opens one shared group. A blank name means an unnamed group, not DMs.
+
+If delivery stops, the draft keeps only unconfirmed recipients. Check the
+first person's chat before pressing `C-c C-c` again. Choose `s` if it arrived,
+`r` to retry, or `c` to cancel the retry. Use `M-x teams4e-compose-drafts`
+to reopen a saved draft.
 
 `M-x teams4e-create-chat` remains the low-level exact-identifier command. Enter
-participant email addresses or user IDs and an optional group topic.
+participant email addresses or user IDs. Interactive multi-person selection
+offers the same delivery choice. Lisp callers still request a single chat.
 
 For one-to-one chats, [Microsoft Graph returns an existing conversation](https://learn.microsoft.com/en-us/graph/api/chat-post?view=graph-rest-1.0)
 when one already exists. This command requires your authenticated account to

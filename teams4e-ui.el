@@ -256,6 +256,8 @@
 (declare-function teams4e-compose--start-editor "teams4e-compose" (target reply-to))
 (declare-function teams4e-compose--display "teams4e-compose" (buffer origin target))
 (declare-function teams4e-compose--render-body "teams4e-compose" (source))
+(declare-function teams4e-compose--save-draft "teams4e-advanced" ())
+(declare-function teams4e--create-new-chat-for-people "teams4e-advanced" (people))
 (defvar teams4e-compose--register-image)
 (declare-function teams4e-compose--image-directory "teams4e-compose" ())
 (declare-function teams4e-outbox-submit "teams4e-outbox" ())
@@ -264,6 +266,7 @@
 (defvar-local teams4e-compose--outbox-id nil)
 (defvar-local teams4e-compose--outbox-revision nil)
 (defvar-local teams4e-compose--outbox-busy nil)
+(defvar-local teams4e-compose--direct-busy nil)
 (defvar-local teams4e-compose--target nil)
 (defvar-local teams4e-compose--origin nil)
 (defvar-local teams4e-compose--reply-to nil)
@@ -5271,6 +5274,22 @@ With PARTICIPANT non-nil, resolve a one-to-one chat by participant email."
   (setq-local require-final-newline nil
               buffer-file-coding-system 'utf-8-unix))
 
+(defun teams4e--direct-target (chats &optional key uncertain)
+  "Build a separate-DM draft for pending CHATS with stable draft KEY.
+UNCERTAIN means the first chat may already have received the message."
+  (unless (and chats
+               (seq-every-p (lambda (chat)
+                              (and (equal "oneOnOne" (teams4e--get chat 'chatType))
+                                   (stringp (teams4e--chat-id chat))
+                                   (not (string-empty-p (teams4e--chat-id chat)))))
+                            chats))
+    (user-error "Separate messages require verified one-to-one chats"))
+  (list :direct-chats chats
+        :direct-key (or key (format "private-%s" (md5 (format "%s:%s" (current-time) (random)))))
+        :uncertain uncertain
+        :label (format "Separate DMs (%d): %s" (length chats)
+                       (mapconcat #'teams4e--chat-label chats ", "))))
+
 (defun teams4e--target-label (target)
   "Return a human-readable label for message TARGET."
   (or (and (keywordp (car-safe target)) (plist-get target :label))
@@ -5287,6 +5306,7 @@ With PARTICIPANT non-nil, resolve a one-to-one chat by participant email."
                             (format "%s/%s"
                                     (plist-get target :team-id)
                                     (plist-get target :channel-id)))
+                       (plist-get target :direct-key)
                        (plist-get target :user-emails)))
               "unknown"))
          (reply-id (teams4e--get reply-to 'id)))
@@ -5297,7 +5317,7 @@ With PARTICIPANT non-nil, resolve a one-to-one chat by participant email."
 (defun teams4e--compose-buffer-name (target &optional reply-to)
   "Return stable compose buffer name for TARGET and optional REPLY-TO."
   (format "*Teams Compose: %s [%s]*"
-          (teams4e--target-label target)
+          (if (plist-get target :direct-key) "Separate DMs" (teams4e--target-label target))
           (substring (md5 (teams4e--compose-target-key target reply-to))
                      0 6)))
 
@@ -5347,15 +5367,21 @@ INITIAL, when non-nil, is inserted into an otherwise empty compose buffer."
 (defun teams4e-send (&optional participant)
   "Compose a Teams message for the current or selected chat.
 
-With PARTICIPANT non-nil, prompt for recipient email instead of selecting an
-existing chat."
+With PARTICIPANT non-nil, prompt for email addresses.  For multiple addresses
+choose separate private messages or one shared chat."
   (interactive "P")
   (cond
    (participant
-    (let ((email (string-trim (read-string "Teams recipient email: "))))
-      (when (string-empty-p email) (user-error "Email is required"))
-      (teams4e--open-compose
-       (list :user-emails email :label email))))
+    (let ((emails (split-string (read-string "Teams recipient email(s): ")
+                                "[,;]" t "[ \t]+")))
+      (unless emails (user-error "Email is required"))
+      (if (cdr emails)
+          (progn
+            (teams4e--require-online)
+            (teams4e--create-new-chat-for-people
+             (mapcar (lambda (email) `((mail . ,email))) emails)))
+        (teams4e--open-compose
+         (list :user-emails (car emails) :label (car emails))))))
    ((teams4e--chat-at-point)
     (teams4e--open-compose (teams4e--chat-at-point)))
    (t
@@ -5441,8 +5467,57 @@ REPLY-TO, when non-nil, is the source message for a native quoted reply."
       (progn (require 'teams4e-outbox) (teams4e-outbox-submit))
     (teams4e-compose-send-now)))
 
+(defun teams4e-compose--send-direct (build-args done)
+  "Send one rendered draft to private chats in order, then call DONE.
+BUILD-ARGS builds a single send for one verified chat.  Checkpoint before
+each request so an interruption cannot silently retry an uncertain delivery."
+  (let* ((buffer (current-buffer))
+         (key (plist-get teams4e-compose--target :direct-key))
+         (pending (plist-get teams4e-compose--target :direct-chats))
+         (total (length pending)))
+    (when (plist-get teams4e-compose--target :uncertain)
+      (pcase (read-char-choice
+              (format "Check DM to %s first: [s] already sent, [r] retry, [c] cancel: "
+                      (teams4e--chat-label (car pending))) '(?s ?r ?c))
+        (?s (pop pending))
+        (?c (user-error "Draft retained"))))
+    (cl-labels
+        ((stop (args status detail)
+           (when (buffer-live-p buffer)
+             (with-current-buffer buffer
+               (setq teams4e-compose--direct-busy nil buffer-read-only nil
+                     header-line-format
+                     (format "Check %s before retrying | %s"
+                             (teams4e--chat-label (car pending))
+                             (teams4e--target-label teams4e-compose--target)))))
+           (teams4e--report-error args status detail))
+         (next ()
+           (when (buffer-live-p buffer)
+             (with-current-buffer buffer
+               (if (null pending)
+                   (progn
+                     (setq teams4e-compose--direct-busy nil buffer-read-only nil)
+                     (funcall done ""))
+                 (let* ((chat (car pending))
+                        (args (funcall build-args chat)))
+                   (setq teams4e-compose--target (teams4e--direct-target pending key t))
+                   (condition-case err
+                       (progn
+                         (teams4e-compose--save-draft)
+                         (setq teams4e-compose--direct-busy t buffer-read-only t
+                               header-line-format
+                               (format "Sending private DM %d/%d to %s..."
+                                       (1+ (- total (length pending))) total
+                                       (teams4e--chat-label chat)))
+                         (teams4e--run
+                          args (lambda (_output) (pop pending) (next))
+                          (lambda (status detail) (stop args status detail))))
+                     (error (stop args "send" (error-message-string err))))))))))
+      (next))))
+
 (defun teams4e-compose-send-now ()
   "Send the current compose buffer through Microsoft Graph."
+  (when teams4e-compose--direct-busy (user-error "Already sending private messages"))
   (when (or teams4e-compose--schedule teams4e-compose--outbox-id)
     (user-error "Scheduled draft: requeue it or cancel it in the outbox first"))
   (teams4e--require-online)
@@ -5463,7 +5538,7 @@ REPLY-TO, when non-nil, is the source message for a native quoted reply."
               (teams4e-compose--effective-mentions message-text)
             teams4e-compose--mentions))
          (label (teams4e--target-label target))
-         inline-images args)
+         inline-images)
     (when (and (string-empty-p message-text) (null attachments))
       (user-error "Message and attachment list are empty"))
     (when (fboundp 'teams4e-compose--render-body)
@@ -5483,52 +5558,56 @@ REPLY-TO, when non-nil, is the source message for a native quoted reply."
              (rendered (teams4e-compose--render-body message-text)))
         (setq content-type (car rendered)
               message-text (cdr rendered))))
-    (setq args
-          (teams4e--send-args
-           target message-text reply-to attachments mentions
-           (if inline-images "html-inline" content-type)))
-    (dolist (path inline-images)
-      (setq args (append args (list "--inlineImage" path))))
     (when (or (not teams4e-confirm-send)
               (yes-or-no-p (format "Send this message to %s? " label)))
-      (setq header-line-format (format "Sending to %s..." label))
-      (teams4e--run
-       args
-       (lambda (_output)
-         (when send-read-state
-           (puthash (car send-read-state) (cdr send-read-state)
-                    teams4e--pending-send-read-states))
-         (when (and (buffer-live-p buffer)
-                    (fboundp 'teams4e-compose--delete-draft))
-           (with-current-buffer buffer
-             (teams4e-compose--delete-draft)))
-         (when (buffer-live-p buffer) (kill-buffer buffer))
-         (message "Teams message sent to %s" label)
-         (when (buffer-live-p origin)
-           (with-current-buffer origin
-             (cond
-              ((derived-mode-p 'teams4e-chat-mode)
-               (teams4e-chat-refresh))
-              ((derived-mode-p 'teams4e-recent-mode)
-               (teams4e-recent-refresh))
-              ((and (fboundp 'teams4e-channel-thread-refresh)
-                    (derived-mode-p 'teams4e-channel-thread-mode))
-               (teams4e-channel-thread-refresh))
-              ((and (fboundp 'teams4e-channel-refresh)
-                    (derived-mode-p 'teams4e-channel-index-mode))
-               (teams4e-channel-refresh))))))
-       (lambda (status detail)
-         (when (buffer-live-p buffer)
-           (with-current-buffer buffer
-             (setq header-line-format
-                   (format "Send to %s failed - see *M365 Errors*" label))
-             (when (fboundp 'teams4e-compose--save-draft)
-               (teams4e-compose--save-draft))))
-         (teams4e--report-error args status detail))))))
+      (cl-labels
+          ((build-args (destination)
+             (append (teams4e--send-args
+                      destination message-text reply-to attachments mentions
+                      (if inline-images "html-inline" content-type))
+                     (cl-loop for path in inline-images append (list "--inlineImage" path))))
+           (done (_output)
+             (when send-read-state
+               (puthash (car send-read-state) (cdr send-read-state)
+                        teams4e--pending-send-read-states))
+             (when (and (buffer-live-p buffer)
+                        (fboundp 'teams4e-compose--delete-draft))
+               (with-current-buffer buffer
+                 (teams4e-compose--delete-draft)))
+             (when (buffer-live-p buffer) (kill-buffer buffer))
+             (message "Teams message sent to %s" label)
+             (when (buffer-live-p origin)
+               (with-current-buffer origin
+                 (cond
+                  ((derived-mode-p 'teams4e-chat-mode)
+                   (teams4e-chat-refresh))
+                  ((derived-mode-p 'teams4e-recent-mode)
+                   (teams4e-recent-refresh))
+                  ((and (fboundp 'teams4e-channel-thread-refresh)
+                        (derived-mode-p 'teams4e-channel-thread-mode))
+                   (teams4e-channel-thread-refresh))
+                  ((and (fboundp 'teams4e-channel-refresh)
+                        (derived-mode-p 'teams4e-channel-index-mode))
+                   (teams4e-channel-refresh)))))))
+        (if (plist-get target :direct-chats)
+            (teams4e-compose--send-direct #'build-args #'done)
+          (let ((args (build-args target)))
+            (setq header-line-format (format "Sending to %s..." label))
+            (teams4e--run
+             args #'done
+             (lambda (status detail)
+               (when (buffer-live-p buffer)
+                 (with-current-buffer buffer
+                   (setq header-line-format
+                         (format "Send to %s failed - see *M365 Errors*" label))
+                   (when (fboundp 'teams4e-compose--save-draft)
+                     (teams4e-compose--save-draft))))
+               (teams4e--report-error args status detail)))))))))
 
 (defun teams4e-compose-abort ()
   "Discard the current Teams compose buffer after confirmation."
   (interactive)
+  (when teams4e-compose--direct-busy (user-error "Still sending private messages"))
   (when (or (= (buffer-size) 0)
             (yes-or-no-p "Discard this Teams draft? "))
     (when (fboundp 'teams4e-compose--delete-draft)

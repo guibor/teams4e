@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Default to separate one-to-one messages when selecting multiple people
+  for a new message or forward. Choose `g` explicitly to create a shared group.
+  The draft records pending recipients if private delivery is interrupted.
+
 - Keep rich message tables on the normal reader background and omit empty
   HTML headings that otherwise appear as stray `###` lines.
 
