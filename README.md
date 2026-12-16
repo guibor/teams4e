@@ -612,7 +612,9 @@ customizable. The time workspace proposes alternatives for invitations and moves
 one timed occurrence for events you organize, without changing the series.
 
 In either the agenda or invitation reader, `a a` accepts, `a t` responds
-tentatively, `a d` declines, and `a r` chooses a new time. The action menu also
+tentatively, `a d` declines, and `a r` chooses a new time. For invitations with a
+supported Outlook link, `a f` or **Respond → Follow** opens the invite in Outlook.
+Click **Follow** there to finish. Teams4e sends no RSVP. The action menu also
 offers Org capture, Teams chat, join, and Outlook when applicable. Accept with
 an empty note to avoid notifying the organizer. `?` remains the full calendar
 command menu; all these bindings are customizable.

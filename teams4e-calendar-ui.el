@@ -132,7 +132,7 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
       (when agenda (push '("Event: read invitation" . teams4e-calendar-open-event) actions))
       (push '("Event: capture to Org" . teams4e-calendar-capture) actions)
       (push '("Event: open Outlook" . teams4e-calendar-open-outlook) actions)
-      (when (condition-case nil (teams4e-calendar--follow-url event) (user-error nil))
+      (when (teams4e-calendar--can-follow-p event)
         (push '("Event: follow in Outlook" . teams4e-calendar-follow-in-outlook) actions))
       (unless (teams4e--get event 'isCancelled)
         (when (and (not (teams4e--get event 'isOrganizer)) (teams4e--get event 'attendees))
@@ -212,7 +212,8 @@ Opening or cancelling the menu neither fetches nor mutates calendar data."
 ;;;###autoload
 (defun teams4e-calendar-event-actions ()
   "Choose an invitation action with one key, from reader or agenda.
-Use a to accept, t for tentative, d to decline, r to reschedule or propose,
+Use a to accept, t for tentative, d to decline, f for Follow in Outlook,
+r to reschedule or propose,
 c to capture, T for the chat, v to join, and o for Outlook."
   (interactive)
   (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
@@ -226,6 +227,8 @@ c to capture, T for the chat, v to join, and o for Outlook."
       (unless (teams4e--get event 'isAllDay)
         (push (list ?r (if (teams4e--get event 'isOrganizer) "reschedule" "propose time")
                     "Inspect calendars and choose another time") choices))
+      (when (teams4e-calendar--can-follow-p event)
+        (push '(?f "Follow in Outlook" "Click Follow there; Teams4e sends no RSVP") choices))
       (when (and (not (teams4e--get event 'isOrganizer)) (teams4e--get event 'attendees))
         (setq choices (append '((?a "accept" "Empty note accepts without notifying")
                                 (?t "tentative" "Tentatively accept")
@@ -247,6 +250,7 @@ c to capture, T for the chat, v to join, and o for Outlook."
             (?a (teams4e-calendar-respond "accepted"))
             (?t (teams4e-calendar-respond "tentativelyAccepted"))
             (?d (teams4e-calendar-respond "declined"))
+            (?f (teams4e-calendar-follow-in-outlook))
             (?r (teams4e-calendar-availability))
             (?c (teams4e-calendar-capture))
             (?T (teams4e-calendar-open-chat))

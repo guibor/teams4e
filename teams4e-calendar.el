@@ -1298,9 +1298,7 @@ Stay put at the boundary."
                             'action (let ((url (cdr link)))
                                       (lambda (_) (teams4e--open-url-in-browser url))))
         (insert "   ")))
-    (when (and (teams4e--get event 'webLink)
-               (not (teams4e--get event 'isOrganizer))
-               (not (teams4e--get event 'isCancelled)))
+    (when (teams4e-calendar--can-follow-p event)
       (insert-text-button "Follow in Outlook" 'follow-link t
                           'action (lambda (_) (teams4e-calendar-follow-in-outlook)))
       (insert "   "))
@@ -1389,6 +1387,12 @@ Convert only Microsoft's documented legacy OWA format to its modern item URL."
             (concat "https://" host "/calendar/item/" (url-hexify-string id))
           link)))))
 
+(defun teams4e-calendar--can-follow-p (event)
+  "Whether EVENT can be opened in Outlook to choose Follow."
+  (and (not (teams4e--get event 'isOrganizer))
+       (not (teams4e--get event 'isCancelled))
+       (condition-case nil (teams4e-calendar--follow-url event) (user-error nil))))
+
 (defun teams4e-calendar-follow-in-outlook ()
   "Open this invitation for Follow in Outlook; the user must choose Follow there.
 No RSVP is sent or inferred.  Background opening is browser-dependent."
@@ -1407,7 +1411,7 @@ No RSVP is sent or inferred.  Background opening is browser-dependent."
     (when (or (teams4e--get event 'isOrganizer) (teams4e--get event 'isCancelled))
       (user-error "Follow is for received, non-cancelled invitations"))
     (teams4e--open-with-command url command "Outlook invitation")
-    (message "Opening invitation; choose Follow in Outlook. No response changed in teams4e.")))
+    (message "Opening invitation in Outlook. Click Follow there; Teams4e sent no RSVP.")))
 
 (defun teams4e-calendar--chat-id (event)
   "Extract the exact, case-sensitive Teams thread ID from EVENT's join URL.
@@ -1442,31 +1446,52 @@ Short meeting links without a thread ID cannot be resolved locally."
     (unless url (user-error "This event has no online meeting link"))
     (teams4e--open-url-in-browser url)))
 
+(defun teams4e-calendar--read-response (event)
+  "Choose an RSVP or the Outlook handoff for EVENT."
+  (let* ((follow (teams4e-calendar--can-follow-p event))
+         (choices (append '(("Accept" . "accepted")
+                            ("Tentative" . "tentativelyAccepted")
+                            ("Decline" . "declined"))
+                          (when follow '(("Follow" . "follow")))))
+         (choice (completing-read (if follow "Response (Follow opens Outlook): " "Response: ")
+                                  choices nil t)))
+    (or (cdr (assoc choice choices)) (user-error "Choose a response"))))
+
 (defun teams4e-calendar-respond (&optional response)
   "Respond to the selected event, prompting when RESPONSE is nil.
-Accepting without a note sends no notification to the organizer."
+Accepting without a note sends no notification to the organizer.
+Follow opens Outlook for manual completion and never sends an RSVP."
   (interactive)
-  (teams4e--require-online)
   (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
                (generation (buffer-local-value 'teams4e-calendar--generation owner)))
     (when (or (teams4e--get event 'isOrganizer) (teams4e--get event 'isCancelled)
               (null (teams4e--get event 'attendees)))
       (user-error "This event cannot be answered as an invitation"))
-    (let* ((response (or response (completing-read "Response: " '("accepted" "tentativelyAccepted" "declined") nil t)))
-           (comment (read-string (if (equal response "accepted")
-                                     "Note (empty: accept without notifying): "
-                                   "Note to organizer: "))))
-      (teams4e--run-json
-       (list "teams" "meeting" "respond" "--eventId" (teams4e--get event 'id)
-             "--response" response "--comment" comment)
-       (lambda (payload)
-         (when (and (buffer-live-p owner)
-                    (= generation (buffer-local-value 'teams4e-calendar--generation owner)))
-           (with-current-buffer owner
-             (teams4e-calendar--replace-event (teams4e--get payload 'event))
-             (teams4e-calendar--render))
-           (teams4e-calendar--refresh-reader owner))
-         (message "Calendar response saved: %s" response))))))
+    (setq response (or response (teams4e-calendar--read-response event)))
+    (unless (and (buffer-live-p owner)
+                 (= generation (buffer-local-value 'teams4e-calendar--generation owner))
+                 (equal (teams4e--get event 'id)
+                        (teams4e--get (cadr (teams4e-calendar--context)) 'id)))
+      (user-error "Calendar context changed; reopen the response picker"))
+    (pcase response
+      ("follow" (teams4e-calendar-follow-in-outlook))
+      ((or "accepted" "tentativelyAccepted" "declined")
+       (teams4e--require-online)
+       (let ((comment (read-string (if (equal response "accepted")
+                                       "Note (empty: accept without notifying): "
+                                     "Note to organizer: "))))
+         (teams4e--run-json
+          (list "teams" "meeting" "respond" "--eventId" (teams4e--get event 'id)
+                "--response" response "--comment" comment)
+          (lambda (payload)
+            (when (and (buffer-live-p owner)
+                       (= generation (buffer-local-value 'teams4e-calendar--generation owner)))
+              (with-current-buffer owner
+                (teams4e-calendar--replace-event (teams4e--get payload 'event))
+                (teams4e-calendar--render))
+              (teams4e-calendar--refresh-reader owner))
+            (message "Calendar response saved: %s" response)))))
+      (_ (user-error "Unknown calendar response")))))
 
 (defun teams4e-calendar-capture ()
   "Capture an event action and its metadata, not a copy of the calendar."

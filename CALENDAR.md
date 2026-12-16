@@ -42,8 +42,8 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `x` | Include / hide declined and cancelled events |
 | `c` | Choose a calendar returned by Microsoft Graph |
 | `+` | Compose a new single timed event in an Org draft |
-| `a` | Invitation action menu: `a` accept, `t` tentative, `d` decline, `r` change time |
-| `f` | Follow in Outlook: open the invitation; choose Follow there |
+| `a` | Invitation action menu: `a` accept, `t` tentative, `d` decline, `f` Follow in Outlook, `r` change time |
+| `f`, `a f` | Open the invitation in Outlook; click Follow there |
 | `r`, `A` | Availability workspace: propose a time, or reschedule your own event |
 | `T` | Open the invite's Teams chat directly, without scanning recents |
 | `v` | Join an online meeting |
@@ -402,8 +402,9 @@ native Follow, write guessed extended properties, use private Outlook endpoints,
 or infer Follow from a tentative/free event. Such events remain non-blocking
 based on their reported availability, without claiming to know their Follow state.
 
-The **Follow in Outlook** handoff (`f`, or the invite-reader button) opens the
-selected invitation using its Graph-provided `webLink`. Choose **Follow** in
+For a received, non-cancelled invitation with a supported Outlook `webLink`,
+use **Respond → Follow**, `a f`, `f` or the reader's **Follow in Outlook** button.
+Each opens the selected invitation without sending an RSVP. Choose **Follow** in
 Outlook yourself, then use `g` to refresh. There is no documented direct-action
 deep link that follows an invitation just by opening a URL. No response or
 availability changes locally when you open it. Microsoft's documented legacy
