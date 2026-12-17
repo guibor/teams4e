@@ -149,6 +149,11 @@ emphasis, links, lists, tables and code blocks; teams4e sends a rendered HTML
 fragment, not the Org source. `C-c C-c` sends and `C-c C-k` aborts.
 Mentions and attachments work in every editor, and Evil starts in Insert state.
 
+Press `C-c e` to switch the current draft between Org and Markdown.
+This changes how Teams4e renders the message on send, without rewriting
+the source. For example, `*word*` is bold in Org but italic in Markdown.
+Switch back to Org before sending an Org inline image.
+
 Choose the default for **new** drafts:
 
 ```elisp

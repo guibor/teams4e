@@ -145,6 +145,8 @@ display if there is insufficient room to split."
   (let ((map (copy-keymap teams4e-compose-mode-map))
         (commands (make-sparse-keymap)))
     (set-keymap-parent map nil)
+    (when (derived-mode-p 'org-mode 'markdown-mode)
+      (define-key map (kbd "C-c e") #'teams4e-compose-toggle-editor))
     (when (derived-mode-p 'org-mode)
       (define-key map (kbd "C-c i") #'teams4e-compose-insert-image)
       (define-key map (kbd "C-c C-p") #'teams4e-compose-paste-inline-image)
@@ -385,6 +387,40 @@ The latter cannot recover old reply, attachment, mention or scheduling data."
              (teams4e-compose--save-draft)
              (message "NEW Teams draft recovered; review destination before C-c C-c. Old reply/attachments were not restored."))))))))
 
+(defun teams4e-compose--activate-editor (editor)
+  "Check prerequisites and activate the major mode for EDITOR."
+  (pcase editor
+    ('org (org-mode))
+    ('markdown
+     (unless (require 'markdown-mode nil t)
+       (user-error "Install markdown-mode to compose Teams Markdown"))
+     (unless (executable-find teams4e-compose-pandoc-program)
+       (user-error "Install Pandoc to send Teams Markdown"))
+     (markdown-mode))
+    ('text (teams4e-compose-mode))
+    (_ (user-error "Unknown Teams compose editor: %s" editor))))
+
+(defun teams4e-compose-toggle-editor ()
+  "Switch this Teams draft between Org and Markdown without converting text.
+Send using the selected format.  Leave `teams4e-compose-editor' unchanged."
+  (interactive)
+  (unless (and teams4e-compose-edit-mode teams4e-compose--target
+               (derived-mode-p 'org-mode 'markdown-mode))
+    (user-error "Open an Org or Markdown Teams draft first"))
+  (when (or buffer-read-only teams4e-compose--outbox-busy teams4e-compose--direct-busy)
+    (user-error "This Teams draft is not editable right now"))
+  (let ((editor (if (derived-mode-p 'org-mode) 'markdown 'org))
+        (inserting (eq (bound-and-true-p evil-state) 'insert)))
+    ;; The permanent after-major-mode hook restores Teams commands and metadata.
+    (save-mark-and-excursion
+      (teams4e-compose--activate-editor editor)
+      (when (and inserting (bound-and-true-p evil-local-mode))
+        (evil-insert-state)))
+    (setq deactivate-mark nil)
+    (teams4e-compose--save-draft)
+    (message "Teams draft: %s (source unchanged)"
+             (if (eq editor 'org) "Org" "Markdown"))))
+
 (defun teams4e-compose--start-editor (target reply-to)
   "Start the appropriate editor for TARGET and REPLY-TO, including drafts."
   (let* ((file (expand-file-name
@@ -401,16 +437,7 @@ The latter cannot recover old reply, attachment, mention or scheduling data."
                    teams4e-compose-editor))
          ;; Major-mode initialization clears window ownership.
          (window teams4e-compose--window))
-    (pcase editor
-      ('org (org-mode))
-      ('markdown
-       (unless (require 'markdown-mode nil t)
-         (user-error "Install markdown-mode to compose Teams Markdown"))
-       (unless (executable-find teams4e-compose-pandoc-program)
-         (user-error "Install Pandoc to send Teams Markdown"))
-       (markdown-mode))
-      ('text (teams4e-compose-mode))
-      (_ (user-error "Unknown Teams compose editor: %s" editor)))
+    (teams4e-compose--activate-editor editor)
     (setq-local teams4e-compose--editor editor
                 teams4e-compose--window window
                 require-final-newline nil

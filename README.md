@@ -351,6 +351,11 @@ The reply buffer opens below the reader, keeping recent exchanges visible
 while you write. Recoverable drafts retain their source and editor choice.
 Real Teams `@` mentions and attachments work in all three editors.
 
+Press `C-c e` (`teams4e-compose-toggle-editor`) in an Org or Markdown draft
+to switch editors. The draft remembers your choice. The text stays exactly
+as typed, so check the markup before sending. The default for new drafts
+does not change.
+
 ```elisp
 (setq teams4e-compose-editor 'org)        ; default, built in
 ;; (setq teams4e-compose-editor 'markdown) ; markdown-mode + Pandoc
