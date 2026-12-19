@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Switch a Teams draft between Org and Markdown with `C-c e`. The draft
-  remembers the editor without rewriting the text or changing your default.
+- New drafts default to Markdown, with Org as a fallback. Customize
+  `teams4e-compose-editor` to choose another default. `C-c e` now converts
+  the draft between Org and Markdown using Pandoc.
 
 - Open the selected invitation in Outlook with `a f` or **Respond → Follow**.
   Click Follow in Outlook to complete the action. Teams4e sends no RSVP.

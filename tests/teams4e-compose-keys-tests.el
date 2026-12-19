@@ -292,9 +292,11 @@
       (should (eq (teams4e-compose--current-editor) editor))
       (should (eq teams4e-compose--editor editor))
       (should (eq teams4e-compose-editor 'org))
-      (should (equal (buffer-string) "Keep *this* message"))
+      (should (equal (buffer-string) (if (eq editor 'markdown)
+                                         "Keep **this** message"
+                                       "Keep *this* message")))
       (should (= (point) 6))
-      (should (= (mark) 12))
+      (should (= (mark) (if (eq editor 'markdown) 14 12)))
       (should mark-active)
       (should (equal teams4e-compose--target '((id . "synthetic-chat"))))
       (should (equal teams4e-compose--reply-to '((id . "parent"))))
@@ -305,8 +307,47 @@
       (let ((draft (teams4e-compose--read-draft teams4e-compose--draft-file)))
         (should (equal (teams4e--get draft 'editor) (symbol-name editor)))
         (should (equal (teams4e--get draft 'body) (buffer-string))))
-      (should (string-match-p (if (eq editor 'markdown) "<em>this</em>" "<b>this</b>")
+      (should (string-match-p (if (eq editor 'markdown) "<strong>this</strong>" "<b>this</b>")
                               (cdr (teams4e-compose--render-body (buffer-string))))))))
+
+(ert-deftest teams4e-compose-toggle-editor-converts-edits-both-ways ()
+  (skip-unless (and (require 'markdown-mode nil t) (executable-find "pandoc")))
+  (teams4e-test-with-key-draft 'markdown
+    (insert "Hi @Ada, *please* [review](https://example.org)")
+    (setq teams4e-compose--mentions '("ada-id|Ada"))
+    (teams4e-compose-toggle-editor)
+    (should (equal (buffer-string) "Hi @Ada, /please/ [[https://example.org][review]]"))
+    (goto-char (point-max))
+    (insert "\n\n- *Today*")
+    (teams4e-compose-toggle-editor)
+    (should (equal (buffer-string) "Hi @Ada, *please* [review](https://example.org)\n\n- **Today**"))
+    (should (equal (teams4e-compose--effective-mentions (buffer-string)) '("ada-id|Ada")))))
+
+(ert-deftest teams4e-compose-toggle-editor-restores-saved-markdown-or-errors ()
+  (skip-unless (and (require 'markdown-mode nil t) (executable-find "pandoc")))
+  (teams4e-test-with-key-draft 'org
+    (insert "*Important*")
+    (teams4e-compose-toggle-editor)
+    (with-temp-buffer
+      (let ((teams4e-compose-pandoc-program "teams4e-missing-pandoc"))
+        (should-error (teams4e-compose--start-editor '((id . "synthetic-chat")) nil)
+                      :type 'user-error))
+      (teams4e-compose--start-editor '((id . "synthetic-chat")) nil)
+      (setq teams4e-compose--target '((id . "synthetic-chat")))
+      (teams4e-compose--initialize-draft)
+      (should (eq major-mode 'markdown-mode))
+      (should (equal (buffer-string) "**Important**")))))
+
+(ert-deftest teams4e-compose-toggle-editor-rejects-lossy-or-unsafe-input ()
+  (teams4e-test-with-key-draft 'org
+    (insert "*Original*")
+    (cl-letf (((symbol-function 'teams4e-compose--pandoc) (lambda (&rest _) "\n")))
+      (should-error (teams4e-compose-toggle-editor) :type 'user-error))
+    (should (eq major-mode 'org-mode))
+    (should (equal (buffer-string) "*Original*"))
+    (dolist (source '("[[file:/tmp/private.png]]" "#+INCLUDE: private.txt"))
+      (should-error (teams4e-compose--convert-source source 'markdown) :type 'user-error))
+    (should (equal (teams4e-compose--convert-source " \n" 'markdown) " \n"))))
 
 (ert-deftest teams4e-compose-toggle-editor-requires-editable-draft ()
   (with-temp-buffer

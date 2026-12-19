@@ -20,9 +20,9 @@ suit your setup. mu4e, Evil, Spacemacs, and AI services are not required.
 - Conversation actions for Org capture, Markdown export, read/unread state,
   snooze, and opening the source in Teams. Marks and bulk actions allow
   several conversations to be processed together.
-- An Org-mode composer with HTML conversion on send, recoverable drafts,
-  participant mentions, and attachments. Markdown and plain text are
-  alternative editors. Recent messages remain visible while replying.
+- Markdown and Org composition with HTML conversion on send, recoverable
+  drafts, participant mentions, and attachments. Recent messages remain
+  visible while replying. A plain-text editor is also available.
 - One reusable reader for chats and channel threads, with images, attachments,
   message navigation, and optional rich rendering, link-hint, and
   expand-region integration.
@@ -288,10 +288,10 @@ directly or add bindings for your own interactive functions.
 
 ## Write in Org or Markdown
 
-New drafts use `org-mode` with a compose minor mode.
-`teams4e-reply` and `teams4e-send` open the editor; normal Org commands
-remain available for emphasis, lists, links, tables, and source blocks.
-For example:
+`teams4e-reply` and `teams4e-send` open new drafts in Markdown by default.
+If `markdown-mode` or Pandoc is unavailable, new drafts open in Org.
+Press `C-c e` to convert the draft to the other format. For example,
+here is a message in Org:
 
 ```org
 *Quick update*
@@ -351,14 +351,14 @@ The reply buffer opens below the reader, keeping recent exchanges visible
 while you write. Recoverable drafts retain their source and editor choice.
 Real Teams `@` mentions and attachments work in all three editors.
 
-Press `C-c e` (`teams4e-compose-toggle-editor`) in an Org or Markdown draft
-to switch editors. The draft remembers your choice. The text stays exactly
-as typed, so check the markup before sending. The default for new drafts
-does not change.
+`C-c e` (`teams4e-compose-toggle-editor`) uses Pandoc to convert the whole
+draft, including links, lists and emphasis. Review the result before
+sending: the two formats are not exact equivalents. Keep drafts with local
+image links in Org. To change the default for new drafts:
 
 ```elisp
-(setq teams4e-compose-editor 'org)        ; default, built in
-;; (setq teams4e-compose-editor 'markdown) ; markdown-mode + Pandoc
+(setq teams4e-compose-editor 'markdown)   ; default, markdown-mode + Pandoc
+;; (setq teams4e-compose-editor 'org)      ; built in
 ;; (setq teams4e-compose-editor 'text)     ; legacy plain/direct-HTML editor
 ```
 
@@ -742,7 +742,7 @@ set them in your init file after loading the package. For example:
 ```elisp
 (with-eval-after-load 'teams4e
   ;; These values show the current defaults; change them to suit your setup.
-  (setq teams4e-compose-editor 'org
+  (setq teams4e-compose-editor 'markdown
         teams4e-mark-read-on-open nil
         teams4e-preview-on-move nil
         teams4e-message-order 'oldest-first

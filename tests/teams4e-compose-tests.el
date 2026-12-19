@@ -122,8 +122,15 @@
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-directory teams4e-draft-directory t))))
 
+(ert-deftest teams4e-compose-default-markdown-falls-back-for-new-drafts ()
+  (should (eq (default-value 'teams4e-compose-editor) 'markdown))
+  (let ((teams4e-compose-pandoc-program "teams4e-no-such-pandoc"))
+    (teams4e-compose-test-with-editor 'markdown
+      (should (eq major-mode 'org-mode))
+      (should (eq teams4e-compose--editor 'org))
+      (should (eq teams4e-compose-editor 'markdown)))))
+
 (ert-deftest teams4e-compose-org-is-real-mode-with-send-keys ()
-  (should (eq (default-value 'teams4e-compose-editor) 'org))
   (teams4e-compose-test-with-editor 'org
     (should (eq major-mode 'org-mode))
     (should (teams4e-compose-p))

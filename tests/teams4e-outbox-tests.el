@@ -60,6 +60,7 @@
 
 (ert-deftest teams4e-outbox-freezes-org-source-rendering-and-thread ()
   (teams4e-outbox-test
+    (org-mode)
     (insert "*Hello*\n")
     (setq teams4e-compose--schedule '((sendAt . 9999999999) (displayTime . "future") (zone . "UTC"))
           teams4e-compose--reply-to '((id . "parent") (body . ((content . "original")))))

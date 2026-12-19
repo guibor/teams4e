@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 ;; Real authoring modes share the existing Teams draft and send pipeline.
-;; Only the outgoing body is converted; the draft always remains source text.
+;; Drafts store editable source.  Only the outgoing body becomes HTML.
 
 ;;; Code:
 
@@ -78,16 +78,16 @@
                    (user-error "Could not read an image from the clipboard"))
                  (write-region (point-min) (point-max) path nil 'silent)))))))
 
-(defcustom teams4e-compose-editor 'org
+(defcustom teams4e-compose-editor 'markdown
   "Editor for new Teams drafts.
-Org uses the built-in HTML exporter.  Markdown requires markdown-mode and
-Pandoc.  Text keeps the original plain text/direct HTML composer.
+Markdown falls back to Org for new drafts without markdown-mode or Pandoc.
+Org uses the built-in HTML exporter.  Text keeps the plain/direct HTML editor.
 Saved drafts retain their editor; drafts predating this option use text."
   :type '(choice (const org) (const markdown) (const text))
   :group 'teams4e)
 
 (defcustom teams4e-compose-pandoc-program "pandoc"
-  "Pandoc executable used to render Markdown messages to Teams HTML."
+  "Pandoc executable for switching editors and rendering Markdown to HTML."
   :type 'file
   :group 'teams4e)
 
@@ -400,26 +400,68 @@ The latter cannot recover old reply, attachment, mention or scheduling data."
     ('text (teams4e-compose-mode))
     (_ (user-error "Unknown Teams compose editor: %s" editor))))
 
+(defun teams4e-compose--convert-source (source editor)
+  "Convert SOURCE to EDITOR markup before changing the live draft."
+  (if (string-blank-p source)
+      source
+    (let ((to-org (eq editor 'org)))
+      (unless to-org (teams4e-compose--check-toggle-org source))
+      (let ((result (if to-org (teams4e-compose--pandoc source "gfm" "org")
+                      (teams4e-compose--pandoc source "org" "gfm"))))
+        (when (string-blank-p result)
+          (user-error "Pandoc produced an empty draft; original kept"))
+        (when to-org (teams4e-compose--check-toggle-org result))
+        (if (string-suffix-p "\n" source) result (string-remove-suffix "\n" result))))))
+
+(defun teams4e-compose--check-toggle-org (source)
+  "Keep local file links out of conversions to or from Org SOURCE."
+  (teams4e-compose--check-org-source source)
+  (when (string-match-p "\\[\\[file:" source)
+    (user-error "Remove local file links before switching editors")))
+
 (defun teams4e-compose-toggle-editor ()
-  "Switch this Teams draft between Org and Markdown without converting text.
-Send using the selected format.  Leave `teams4e-compose-editor' unchanged."
+  "Convert this Teams draft between Org and Markdown using Pandoc.
+Leave `teams4e-compose-editor' unchanged.  Review the converted markup
+before sending, since not all constructs have exact equivalents."
   (interactive)
   (unless (and teams4e-compose-edit-mode teams4e-compose--target
                (derived-mode-p 'org-mode 'markdown-mode))
     (user-error "Open an Org or Markdown Teams draft first"))
   (when (or buffer-read-only teams4e-compose--outbox-busy teams4e-compose--direct-busy)
     (user-error "This Teams draft is not editable right now"))
-  (let ((editor (if (derived-mode-p 'org-mode) 'markdown 'org))
-        (inserting (eq (bound-and-true-p evil-state) 'insert)))
+  (when (buffer-narrowed-p)
+    (user-error "Widen the draft before converting it"))
+  (let* ((editor (if (derived-mode-p 'org-mode) 'markdown 'org))
+         (inserting (eq (bound-and-true-p evil-state) 'insert))
+         (source (buffer-substring-no-properties (point-min) (point-max)))
+         (converted (teams4e-compose--convert-source source editor)))
     ;; The permanent after-major-mode hook restores Teams commands and metadata.
     (save-mark-and-excursion
       (teams4e-compose--activate-editor editor)
+      (unless (equal source converted)
+        ;; Preserve markers and text properties on unchanged spans.
+        (let ((draft (current-buffer)))
+          (with-temp-buffer
+            (insert converted)
+            (let ((replacement (current-buffer)))
+              (with-current-buffer draft
+                (replace-buffer-contents replacement))))))
       (when (and inserting (bound-and-true-p evil-local-mode))
         (evil-insert-state)))
     (setq deactivate-mark nil)
     (teams4e-compose--save-draft)
-    (message "Teams draft: %s (source unchanged)"
+    (message "Teams draft: %s"
              (if (eq editor 'org) "Org" "Markdown"))))
+
+(defun teams4e-compose--new-editor ()
+  "Choose a usable editor for a new draft, never for restored source."
+  (if (and (eq teams4e-compose-editor 'markdown)
+           (not (and (executable-find teams4e-compose-pandoc-program)
+                     (require 'markdown-mode nil t))))
+      (progn
+        (message "Using Org for this draft: Markdown needs markdown-mode and Pandoc")
+        'org)
+    teams4e-compose-editor))
 
 (defun teams4e-compose--start-editor (target reply-to)
   "Start the appropriate editor for TARGET and REPLY-TO, including drafts."
@@ -434,7 +476,7 @@ Send using the selected format.  Leave `teams4e-compose-editor' unchanged."
                        ("org" 'org)
                        ("markdown" 'markdown)
                        (_ 'text))
-                   teams4e-compose-editor))
+                   (teams4e-compose--new-editor)))
          ;; Major-mode initialization clears window ownership.
          (window teams4e-compose--window))
     (teams4e-compose--activate-editor editor)
@@ -462,17 +504,18 @@ Send using the selected format.  Leave `teams4e-compose-editor' unchanged."
 (org-export-define-derived-backend 'teams4e-message 'html
   :translate-alist '((link . teams4e-compose--html-link)))
 
-(defun teams4e-compose--org-html (source &optional messagep)
-  "Render SOURCE as a Teams HTML fragment without executing Org code.
-External includes, setup files, BIND/CALL directives and macros are not
-supported in messages.  Refuse them rather than silently reading files
-or evaluating content pasted into a draft."
+(defun teams4e-compose--check-org-source (source)
+  "Reject Org directives in SOURCE that could read files or evaluate code."
   (let ((case-fold-search t))
     (when (or (string-match-p
                "^[ \t]*#\\+\\(?:INCLUDE\\|SETUPFILE\\|BIND\\|CALL\\|MACRO\\):"
                source)
               (string-match-p (regexp-quote "{{{") source))
-      (user-error "Teams Org messages cannot use includes, setup files, macros or calls")))
+      (user-error "Teams Org messages cannot use includes, setup files, macros or calls"))))
+
+(defun teams4e-compose--org-html (source &optional messagep)
+  "Render SOURCE as a Teams HTML fragment without executing Org code."
+  (teams4e-compose--check-org-source source)
   (let ((org-export-use-babel nil)
         (org-export-allow-bind-keywords nil)
         (org-export-global-macros nil)
@@ -486,10 +529,10 @@ or evaluating content pasted into a draft."
        :with-title nil :with-sub-superscript nil :with-latex nil
        :html-preamble nil :html-postamble nil))))
 
-(defun teams4e-compose--markdown-html (source)
-  "Render Markdown SOURCE with Pandoc, without shell interpolation."
+(defun teams4e-compose--pandoc (source from to)
+  "Convert SOURCE from FROM to TO with Pandoc, without shell interpolation."
   (let ((program (executable-find teams4e-compose-pandoc-program)))
-    (unless program (user-error "Install Pandoc to send Teams Markdown"))
+    (unless program (user-error "Install Pandoc to convert Teams drafts"))
     (with-temp-buffer
       (insert source)
       (let ((coding-system-for-read 'utf-8-unix)
@@ -497,17 +540,22 @@ or evaluating content pasted into a draft."
             (errors (make-temp-file "teams4e-pandoc-")))
         (unwind-protect
             (let ((status
-                   (call-process-region
-                    (point-min) (point-max) program t (list t errors) nil
-                    "--from=gfm" "--to=html5" "--wrap=none")))
+                   (apply #'call-process-region
+                          (point-min) (point-max) program t (list t errors) nil
+                          "--from" from "--to" to "--wrap=none"
+                          (unless (equal to "html5") '("--sandbox" "--fail-if-warnings")))))
               (unless (eq status 0)
-                (user-error "Markdown conversion failed; draft retained: %s"
+                (user-error "Pandoc conversion failed; draft retained: %s"
                             (string-trim
                              (with-temp-buffer
                                (insert-file-contents errors)
                                (buffer-string)))))
               (buffer-string))
           (delete-file errors))))))
+
+(defun teams4e-compose--markdown-html (source)
+  "Render Markdown SOURCE as a Teams HTML fragment."
+  (teams4e-compose--pandoc source "gfm" "html5"))
 
 (defun teams4e-compose--render-body (source)
   "Return (CONTENT-TYPE . BODY) for SOURCE in the current Teams editor."

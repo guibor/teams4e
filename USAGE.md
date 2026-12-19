@@ -144,21 +144,22 @@ no name). Customize the `teams4e-own-sender` face to change that emphasis.
 
 ### Writing Messages
 
-New replies and messages use **Org mode** by default. Write normal Org
-emphasis, links, lists, tables and code blocks; teams4e sends a rendered HTML
-fragment, not the Org source. `C-c C-c` sends and `C-c C-k` aborts.
+New replies and messages use **Markdown** by default, falling back to Org
+when `markdown-mode` or Pandoc is missing. Saved drafts keep their editor.
+Both editors send HTML. `C-c C-c` sends and `C-c C-k` aborts.
 Mentions and attachments work in every editor, and Evil starts in Insert state.
 
-Press `C-c e` to switch the current draft between Org and Markdown.
-This changes how Teams4e renders the message on send, without rewriting
-the source. For example, `*word*` is bold in Org but italic in Markdown.
-Switch back to Org before sending an Org inline image.
+Press `C-c e` to convert the current draft between Org and Markdown.
+For example, Markdown `**word**` becomes Org `*word*` and stays bold.
+Pandoc can normalize whitespace and syntax. Check the converted draft
+before sending. Remove local file links before switching editors, or
+stay in Org to send inline images.
 
 Choose the default for **new** drafts:
 
 ```elisp
-(setq teams4e-compose-editor 'org)       ; default, built into Emacs
-;; (setq teams4e-compose-editor 'markdown) ; markdown-mode + Pandoc
+(setq teams4e-compose-editor 'markdown)   ; default, markdown-mode + Pandoc
+;; (setq teams4e-compose-editor 'org)      ; built into Emacs
 ;; (setq teams4e-compose-editor 'text)     ; previous plain/direct-HTML editor
 ```
 
