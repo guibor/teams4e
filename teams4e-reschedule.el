@@ -47,7 +47,8 @@
                (end (teams4e-availability--time slot 'end)))
           (when (and (= 100 (teams4e--get suggestion 'confidence))
                      (time-less-p (current-time) start)
-                     (not (equal start (teams4e-availability--original-time)))
+                     (or teams4e-availability--pick-function
+                         (not (equal start (teams4e-availability--original-time))))
                      (not (time-less-p start (car bounds)))
                      (not (time-less-p (cadr bounds) end)))
             (if (and runs (not (time-less-p (cadar runs) start)))
@@ -64,10 +65,12 @@
         (end (teams4e-availability--time slot 'end)))
     (unless (and start end (time-less-p (current-time) start) (time-less-p start end))
       (user-error "Choose a future time with a positive duration"))
-    (when (equal start (teams4e-availability--original-time))
-      (user-error "That is the current meeting time; select another slot"))
-    (setq teams4e-availability--review-slot slot)
-    (teams4e-availability--render)))
+    (if teams4e-availability--pick-function
+        (funcall teams4e-availability--pick-function slot)
+      (when (equal start (teams4e-availability--original-time))
+        (user-error "That is the current meeting time; select another slot"))
+      (setq teams4e-availability--review-slot slot)
+      (teams4e-availability--render))))
 
 (defun teams4e-reschedule-common-free ()
   "Choose a confirmed common free stretch on the selected day."
@@ -185,6 +188,8 @@
 (defun teams4e-reschedule-submit ()
   "Submit the reviewed time once; no additional confirmation dialog."
   (interactive)
+  (when teams4e-availability--pick-function
+    (user-error "Use RET to choose a draft time; send from the invitation"))
   (when teams4e-availability--submission
     (user-error "Submission pending or uncertain; check the calendar before refreshing"))
   (let ((slot (or teams4e-availability--review-slot (user-error "Review a time first")))

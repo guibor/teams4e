@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from teams4e_cache import TeamsCache
-from teams4e_calendar import calendar_draft_payload
+from teams4e_calendar import calendar_attendees, calendar_draft_payload
 from teams4e_history import bounded_history, message_time
 
 
@@ -1261,6 +1261,27 @@ class MockTenant:
       return {"events": events, "complete": True, "error": None,
               "start": first.isoformat(), "end": last.isoformat(),
               "calendarId": option(args, "--calendarId", required=False)}
+    if args[:3] == ["teams", "calendar", "availability"]:
+      attendees = calendar_attendees(json.loads(str(option(args, "--payload"))))
+      profile = self.state["profile"]
+      people = [{"email": profile["mail"], "isSelf": True, "isOrganizer": True,
+                 "name": profile["displayName"], "type": "required"}]
+      for person in attendees:
+        email = person["emailAddress"]["address"]
+        if email.casefold() != profile["mail"].casefold():
+          people.append({"email": email, "name": email, "type": person["type"]})
+      first = str(option(args, "--searchStart"))
+      last = str(option(args, "--searchEnd"))
+      events = self.execute(["teams", "calendar", "view", "--start", first, "--end", last])["events"]
+      schedules = []
+      for person in people:
+        items = [{**event, "status": event.get("showAs") or "busy"}
+                 for event in events if not event.get("isCancelled")
+                 and (person.get("isSelf") or any(
+                     a["emailAddress"]["address"].casefold() == person["email"].casefold()
+                     for a in event.get("attendees", [])))]
+        schedules.append({"scheduleId": person["email"], "scheduleItems": items})
+      return {"participants": people, "schedules": schedules}
     if args[:4] == ["teams", "calendar", "event", "create"]:
       if option(args, "--calendarId", required=False) not in (None, "mock-primary"):
         raise ValueError("Unknown mock calendar")

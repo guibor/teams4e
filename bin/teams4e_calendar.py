@@ -35,19 +35,7 @@ def calendar_draft_payload(draft):
     if not isinstance(transaction, str):
         raise ValueError("A stable transactionId is required for safe retries")
     UUID(transaction)
-    attendees, seen = [], set()
-    for field, kind in (("required", "required"), ("optional", "optional")):
-        values = draft.get(field, [])
-        if not isinstance(values, list):
-            raise ValueError(f"{field} attendees must be an array of email addresses")
-        for address in values:
-            if not isinstance(address, str) or not re.fullmatch(r"[^\s<>,;@]+@[^\s<>,;@]+", address):
-                raise ValueError("Attendees must be plain email addresses")
-            if address.casefold() not in seen:
-                attendees.append({"emailAddress": {"address": address}, "type": kind})
-                seen.add(address.casefold())
-    if len(attendees) > 500:
-        raise ValueError("At most 500 attendees are supported")
+    attendees = calendar_attendees(draft)
     online = draft.get("online", False)
     if not isinstance(online, bool):
         raise ValueError("online must be a boolean")
@@ -72,3 +60,23 @@ def calendar_draft_payload(draft):
     if online:
         result["onlineMeetingProvider"] = "teamsForBusiness"
     return result
+
+
+def calendar_attendees(draft):
+    """Use identical addresses and roles for free/busy and creation."""
+    if not isinstance(draft, dict):
+        raise ValueError("Expected required and optional attendees")
+    attendees, seen = [], set()
+    for field in ("required", "optional"):
+        values = draft.get(field, [])
+        if not isinstance(values, list):
+            raise ValueError(f"{field} attendees must be an array of email addresses")
+        for address in values:
+            if not isinstance(address, str) or not re.fullmatch(r"[^\s<>,;@]+@[^\s<>,;@]+", address):
+                raise ValueError("Attendees must be plain email addresses")
+            if address.casefold() not in seen:
+                attendees.append({"emailAddress": {"address": address}, "type": field})
+                seen.add(address.casefold())
+    if len(attendees) > 500:
+        raise ValueError("At most 500 attendees are supported")
+    return attendees

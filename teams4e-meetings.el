@@ -36,6 +36,12 @@
 
 (defvar-local teams4e-availability--chat nil)
 (defvar-local teams4e-availability--source-event nil)
+(defvar-local teams4e-availability--draft-people nil)
+(defvar-local teams4e-availability--pick-function nil
+  "When non-nil, apply the chosen slot to an unsent draft instead of proposing it.")
+(defvar-local teams4e-availability--request-token nil)
+(defvar teams4e-calendar-work-hours)
+(defvar teams4e-calendar-work-days)
 (defvar-local teams4e-availability--proposal-function nil
   "Optional event-only proposal handler, called with a slot or nil for manual.")
 (defvar-local teams4e-availability--event-id nil)
@@ -173,9 +179,22 @@
                "free")
           "unknown")))))
 
+(defun teams4e-availability--draft-slot-p (start end)
+  "Offer future draft slots, ranking work times within configured local hours."
+  (and (time-less-p (current-time) start)
+       (or (eq teams4e-availability--view 'timeline)
+           (not (eq teams4e-availability--activity-domain 'work))
+           (let ((parts (decode-time start)))
+             (and (memq (nth 6 parts) teams4e-calendar-work-days)
+                  (>= (nth 2 parts) (car teams4e-calendar-work-hours))
+                  (not (time-less-p
+                        (encode-time 0 0 (cdr teams4e-calendar-work-hours)
+                                     (nth 3 parts) (nth 4 parts) (nth 5 parts))
+                        end)))))))
+
 (defun teams4e-availability--continuous-slots ()
   "Derive consecutive duration-preserving slots from the loaded schedules."
-  (let* ((event (teams4e--get teams4e-availability--payload 'event))
+  (let* ((event (teams4e-availability--event))
          (original (teams4e-availability--original-time))
          (end (teams4e-availability--time event 'end))
          (duration (if (and end (time-less-p original end))
@@ -191,22 +210,26 @@
          (cursor (and from (if (and day (time-less-p from day))
                                    day
                                  (teams4e-availability--midnight from))))
-         result)
+         resume-grid result)
     (while (and cursor until
                 (or (null day)
                     (time-less-p cursor (teams4e-availability--midnight day 1)))
                 (not (time-less-p until (time-add cursor duration))))
-      (when (not (time-less-p cursor from))
+      (when (and (not (time-less-p cursor from))
+                 (or (not teams4e-availability--pick-function)
+                     (teams4e-availability--draft-slot-p cursor (time-add cursor duration))))
         (let* ((slot `((start . ((dateTime . ,(teams4e--proposal-utc-string cursor))
                                  (timeZone . "UTC")))
                        (end . ((dateTime . ,(teams4e--proposal-utc-string
                                             (time-add cursor duration)))
                                (timeZone . "UTC")))))
-               (free 0) (self "unknown") attendees)
+               (free 0) (required-free 0) (self "unknown") attendees)
           (dolist (participant participants)
             (let ((status (teams4e-availability--slot-status participant slot)))
               (unless (teams4e-availability--blocking-status-p status)
-                (cl-incf free))
+                (cl-incf free)
+                (unless (equal (teams4e--get participant 'type) "optional")
+                  (cl-incf required-free)))
               (if (teams4e--get participant 'isSelf)
                   (setq self status)
                 (push `((availability . ,status)
@@ -216,12 +239,18 @@
                                               participant)))))))
                       attendees))))
           (push `((meetingTimeSlot . ,slot)
+                  (requiredFree . ,required-free)
                   (confidence . ,(if participants
                                      (/ (* 100 free) (length participants)) 0))
                   (organizerAvailability . ,self)
                   (attendeeAvailability . ,attendees))
                 result)))
-      (setq cursor (time-add cursor step)))
+      ;; A free gap or manually entered draft may start between grid ticks.
+      (let ((next (or resume-grid (time-add cursor step))))
+        (if (and teams4e-availability--pick-function
+                 (time-less-p cursor original) (time-less-p original next))
+            (setq resume-grid next cursor original)
+          (setq cursor next resume-grid nil))))
     (nreverse result)))
 
 (defun teams4e-availability--suggestions ()
@@ -234,6 +263,8 @@
                     (teams4e-availability--midnight original)))
            (next-day (teams4e-availability--midnight day 1))
            (slots (teams4e-availability--continuous-slots))
+           (draft-ranking (and teams4e-availability--pick-function
+                               (eq teams4e-availability--view 'availability)))
            (distance (lambda (slot)
                        (abs (float-time
                              (time-subtract
@@ -254,6 +285,9 @@
            (let ((l (teams4e--get left 'confidence))
                  (r (teams4e--get right 'confidence)))
              (cond
+              ((and draft-ranking
+                    (/= (teams4e--get left 'requiredFree) (teams4e--get right 'requiredFree)))
+               (> (teams4e--get left 'requiredFree) (teams4e--get right 'requiredFree)))
               ((and (eq teams4e-availability--view 'availability) (/= l r))
                (> l r))
               ((/= (funcall distance left) (funcall distance right))
@@ -462,10 +496,15 @@
     (insert (propertize (teams4e-availability--title)
                         'face '(:weight bold :height 1.15)))
     (insert "\n")
-    (insert (format "Current: %s"
+    (when teams4e-availability--pick-function
+      (insert (propertize "New invitation   RET use time in draft   a best times   f common free   q back\n"
+                          'face 'font-lock-keyword-face)))
+    (insert (format (if teams4e-availability--pick-function "Draft: %s" "Current: %s")
                     (or (teams4e--meeting-slot-time-label event)
                         "calendar time unavailable")))
     (when response (insert (format "  |  %s" response)))
+    (when (and teams4e-availability--pick-function (eq teams4e-availability--view 'availability))
+      (insert "  |  Required first, then all guests"))
     (when where (insert (format "  |  %s" where)))
     (insert "\n")
     (insert (format "Search: %s  |  %s hours  |  %d participant%s\n"
@@ -500,7 +539,9 @@
                    ("Calendar blocks" . blocks)))
       (teams4e-availability--insert-tab (car tab) (cdr tab))
       (insert "   "))
-    (insert "\nAll times local; consecutive slots cover all hours. Free % = confirmed free / all participants.")
+    (insert (if teams4e-availability--pick-function
+                "\nLocal time. Your primary calendar and shared availability. Unknown is not free."
+              "\nAll times local; consecutive slots cover all hours. Free % = confirmed free / all participants."))
     (when (eq teams4e-availability--view 'timeline)
       (insert "\n\n")
       (insert-text-button "Previous day" 'action
@@ -985,7 +1026,9 @@
     (if teams4e-availability--review-slot (goto-char (point-min))
       (teams4e-availability--goto-selected))
     (setq header-line-format
-          (format "Teams availability - %s%s - %s"
+          (format (if teams4e-availability--pick-function
+                      " RET use time   a best   d day   [/] days   f common   q back   |   %s%s   %s"
+                    "Teams availability - %s%s - %s")
                   (symbol-name teams4e-availability--view)
                   (if (eq teams4e-availability--view 'timeline)
                       (format-time-string
@@ -1103,7 +1146,8 @@
 
 (defun teams4e-availability--proposal-allowed-p ()
   "Return non-nil when the current meeting accepts a new-time proposal."
-  (or (teams4e--get teams4e-availability--payload 'proposalAllowed)
+  (or (and teams4e-availability--pick-function teams4e-availability--payload)
+      (teams4e--get teams4e-availability--payload 'proposalAllowed)
       (teams4e-availability--reschedule-p)))
 
 (defun teams4e-availability--require-proposal ()
@@ -1137,7 +1181,8 @@
   (teams4e-availability--require-proposal)
   (when teams4e-availability--review-slot
     (user-error "Already reviewing; use C-c C-c to submit or C-c C-k to return"))
-  (let ((suggestion (or (teams4e-availability--selected-suggestion)
+  (let ((suggestion (or (get-text-property (point) 'teams4e-availability-record)
+                        (teams4e-availability--selected-suggestion)
                         (user-error "No ranked meeting time is selected"))))
     (teams4e-reschedule--review (teams4e--get suggestion 'meetingTimeSlot))))
 
@@ -1154,6 +1199,7 @@
   "Request and render availability for the current workspace state."
   (when (eq teams4e-availability--submission 'sending)
     (user-error "Wait for the current update before refreshing"))
+  (setq teams4e-availability--request-token (list 'request))
   (teams4e--cancel-process teams4e-availability--request)
   (setq teams4e-availability--payload nil
         teams4e-availability--review-slot nil
@@ -1161,9 +1207,14 @@
         teams4e-availability--selected-id nil)
   (teams4e-availability--render)
   (let* ((buffer (current-buffer))
+         (token teams4e-availability--request-token)
          (args
-          (list "teams" "meeting" "availability"
-                "--eventId" teams4e-availability--event-id
+          (append
+           (if teams4e-availability--pick-function
+               (list "teams" "calendar" "availability" "--payload"
+                     (json-encode teams4e-availability--draft-people))
+             (list "teams" "meeting" "availability" "--eventId" teams4e-availability--event-id))
+           (list
                 "--searchStart"
                 (teams4e--proposal-utc-string
                  (car teams4e-availability--window))
@@ -1180,13 +1231,14 @@
                  (max 0 teams4e-meeting-proposal-minimum-confidence))
                 "--availabilityInterval"
                 (number-to-string
-                 (max 5 teams4e-meeting-availability-interval)))))
+                 (max 5 teams4e-meeting-availability-interval))))))
     (setq
      teams4e-availability--request
      (teams4e--run-json
       args
       (lambda (payload)
-        (when (buffer-live-p buffer)
+        (when (and (buffer-live-p buffer)
+                   (eq token (buffer-local-value 'teams4e-availability--request-token buffer)))
           (with-current-buffer buffer
             (setq teams4e-availability--request nil
                   teams4e-availability--submission nil
@@ -1197,8 +1249,9 @@
                  teams4e-availability--chat `((event . ,event)))))
             (teams4e-availability--render))))
       (lambda (status detail)
-        (teams4e--report-error args status detail)
-        (when (buffer-live-p buffer)
+        (when (and (buffer-live-p buffer)
+                   (eq token (buffer-local-value 'teams4e-availability--request-token buffer)))
+          (teams4e--report-error args status detail)
           (with-current-buffer buffer
             (setq teams4e-availability--request nil
                   teams4e-availability--error
@@ -1223,12 +1276,17 @@
 (defun teams4e-availability-cycle-hours ()
   "Cycle work, personal/weekend, and unrestricted availability domains."
   (interactive)
-  (setq teams4e-availability--activity-domain
-        (pcase teams4e-availability--activity-domain
-          ('work 'personal)
-          ('personal 'unrestricted)
-          (_ 'work)))
-  (teams4e-availability--request))
+  (if teams4e-availability--pick-function
+      (progn
+        (setq teams4e-availability--activity-domain
+              (if (eq teams4e-availability--activity-domain 'work) 'unrestricted 'work))
+        (teams4e-availability-set-view 'availability))
+    (setq teams4e-availability--activity-domain
+          (pcase teams4e-availability--activity-domain
+            ('work 'personal)
+            ('personal 'unrestricted)
+            (_ 'work)))
+    (teams4e-availability--request)))
 
 (defun teams4e-availability-scroll-left ()
   "Scroll the wide availability matrix left."

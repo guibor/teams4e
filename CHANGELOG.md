@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Replace the calendar property drawer with an invitation form, guest and
+  directory selection, Org agenda editing and explicit review. Check
+  availability before creating an event with `f`. Update both Emacs and
+  the Graph backend for the new calendar availability command.
+
 - New drafts default to Markdown, with Org as a fallback. Customize
   `teams4e-compose-editor` to choose another default. `C-c e` now converts
   the draft between Org and Markdown using Pandoc.

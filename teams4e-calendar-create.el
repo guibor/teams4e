@@ -1,14 +1,17 @@
-;;; teams4e-calendar-create.el --- Org drafts for calendar events -*- lexical-binding: t; -*-
+;;; teams4e-calendar-create.el --- Invitation form and free/busy -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; One editable Org draft is the source of truth.  Only explicit submission posts
+;; One buffer-local draft drives the form and review.  Only explicit submission posts
 ;; an event; reading, choosing people/times, and exporting never send invitations.
 
 ;;; Code:
 (require 'teams4e-calendar)
 (require 'teams4e-compose)
 (require 'org-id)
+(declare-function evil-insert-state "evil-states" (&optional arg))
+(declare-function evil-set-initial-state "evil-core" (mode state))
+(declare-function evil-make-overriding-map "evil-core" (keymap &optional state copy))
 
 (defcustom teams4e-calendar-new-duration 30
   "Initial duration of new calendar events, in minutes."
@@ -25,93 +28,224 @@
 (defvar-local teams4e-calendar-compose--pending nil)
 (defvar-local teams4e-calendar-compose--submitted-payload nil)
 
+(defvar-local teams4e-calendar-compose--fields nil)
+(defvar-local teams4e-calendar-compose--review nil)
+(defvar-local teams4e-calendar-compose--availability nil)
+(defvar-local teams4e-calendar-compose--editor nil)
+(defvar-local teams4e-calendar-compose--parent nil)
+
 (defun teams4e-calendar-compose--get (name)
-  "Read draft property NAME at the first heading."
-  (save-excursion (goto-char (point-min)) (org-entry-get nil name)))
+  "Return draft field NAME, independent of the displayed form."
+  (alist-get name teams4e-calendar-compose--fields nil nil #'equal))
 
 (defun teams4e-calendar-compose--put (name value)
-  "Set draft property NAME to VALUE at the first heading."
-  (save-excursion (goto-char (point-min)) (org-entry-put nil name value)))
+  "Set draft field NAME to VALUE and invalidate any previous review."
+  (setq teams4e-calendar-compose--review nil)
+  (when (member name '("START_AT" "END_AT" "REQUIRED" "OPTIONAL"))
+    (setq teams4e-calendar-compose--availability nil))
+  (setf (alist-get name teams4e-calendar-compose--fields nil nil #'equal) value))
+
+(defun teams4e-calendar-compose--editable ()
+  "Reject edits after an attempt, including one with uncertain delivery."
+  (unless (derived-mode-p 'teams4e-calendar-compose-mode)
+    (user-error "Not a calendar draft"))
+  (when (or teams4e-calendar-compose--pending
+            (teams4e-calendar-compose--get "SUBMITTED_HASH"))
+    (user-error "Already submitted; check Outlook before starting a replacement")))
+
+(defun teams4e-calendar-compose--addresses (name)
+  "Return email addresses in draft field NAME."
+  (split-string (or (teams4e-calendar-compose--get name) "") "[,; \t]+" t))
 
 (defun teams4e-calendar-compose--time (name)
-  "Read explicit date, time, and UTC offset from draft property NAME."
+  "Read the offset-aware time in draft field NAME."
   (let ((value (teams4e-calendar-compose--get name)))
     (unless (and value (string-match-p "T[0-9:]+\\(?:Z\\|[+-][0-9][0-9]:?[0-9][0-9]\\)\\'" value))
       (user-error "%s must include date, time, and UTC offset" name))
     (condition-case nil (date-to-time value)
       (error (user-error "Invalid %s" name)))))
 
+(defconst teams4e-calendar-compose--statuses
+  '(("Busy" . "busy") ("Free" . "free") ("Tentative" . "tentative")
+    ("Out of office" . "oof") ("Working elsewhere" . "workingElsewhere")))
+
 (defun teams4e-calendar-compose--payload (&optional source-only)
-  "Read and validate the Org draft; with SOURCE-ONLY keep the body as Org."
-  (save-excursion
-    (goto-char (point-min))
-    (unless (org-at-heading-p) (user-error "Keep the meeting title on the first Org heading"))
-    (let* ((title (org-get-heading t t t t))
-           (start (teams4e-calendar-compose--time "START_AT"))
-           (end (teams4e-calendar-compose--time "END_AT"))
-           (online (downcase (or (teams4e-calendar-compose--get "TEAMS") "")))
-           (show-as (or (teams4e-calendar-compose--get "SHOW_AS") "busy"))
-           (transaction (teams4e-calendar-compose--get "TRANSACTION_ID"))
-           (required (split-string (or (teams4e-calendar-compose--get "REQUIRED") "") "[,; \t]+" t))
-           (optional (split-string (or (teams4e-calendar-compose--get "OPTIONAL") "") "[,; \t]+" t))
-           (location (or (teams4e-calendar-compose--get "LOCATION") "")))
-      (when (string-empty-p title) (user-error "A meeting title is required"))
-      (unless (time-less-p start end) (user-error "End must be after start"))
-      (unless (member online '("yes" "no")) (user-error "TEAMS must be yes or no"))
-      (unless (member show-as '("free" "tentative" "busy" "oof" "workingElsewhere"))
-        (user-error "Invalid SHOW_AS value"))
-      (unless (and transaction (not (string-empty-p transaction)))
-        (user-error "Keep the draft's TRANSACTION_ID for safe retries"))
-      (dolist (email (append required optional))
-        (unless (string-match-p "\\`[^[:space:]<>,;@]+@[^[:space:]<>,;@]+\\'" email)
-          (user-error "Use plain email addresses in REQUIRED and OPTIONAL")))
-      (org-end-of-meta-data t)
-      `((subject . ,title)
-        (start . ,(format-time-string "%Y-%m-%dT%H:%M:%SZ" start t))
-        (end . ,(format-time-string "%Y-%m-%dT%H:%M:%SZ" end t))
-        (required . ,(vconcat required)) (optional . ,(vconcat optional))
-        (location . ,location) (showAs . ,show-as)
-        (online . ,(if (equal online "yes") t :json-false))
-        (transactionId . ,transaction)
-        (body . ,(let ((body (buffer-substring-no-properties (point) (point-max))))
-                   (if source-only body (teams4e-compose--org-html body))))))))
+  "Validate the draft and build the request, retaining Org when SOURCE-ONLY."
+  (let* ((title (or (teams4e-calendar-compose--get "TITLE") ""))
+         (start (teams4e-calendar-compose--time "START_AT"))
+         (end (teams4e-calendar-compose--time "END_AT"))
+         (online (downcase (or (teams4e-calendar-compose--get "TEAMS") "")))
+         (show-as (or (teams4e-calendar-compose--get "SHOW_AS") "busy"))
+         (transaction (teams4e-calendar-compose--get "TRANSACTION_ID"))
+         (required (teams4e-calendar-compose--addresses "REQUIRED"))
+         (optional (teams4e-calendar-compose--addresses "OPTIONAL"))
+         (location (or (teams4e-calendar-compose--get "LOCATION") "")))
+    (when (string-blank-p title) (user-error "Add a title (t) before review"))
+    (when (> (length title) 255) (user-error "Shorten the title to 255 characters"))
+    (unless (time-less-p start end) (user-error "End must be after start"))
+    (unless (member online '("yes" "no")) (user-error "TEAMS must be yes or no"))
+    (unless (rassoc show-as teams4e-calendar-compose--statuses)
+      (user-error "Invalid SHOW_AS value"))
+    (unless (and transaction (not (string-empty-p transaction)))
+      (user-error "Keep the draft's TRANSACTION_ID for safe retries"))
+    (dolist (email (append required optional))
+      (unless (string-match-p "\\`[^[:space:]<>,;@]+@[^[:space:]<>,;@]+\\'" email)
+        (user-error "Use plain email addresses in REQUIRED and OPTIONAL")))
+    `((subject . ,title)
+      (start . ,(format-time-string "%Y-%m-%dT%H:%M:%SZ" start t))
+      (end . ,(format-time-string "%Y-%m-%dT%H:%M:%SZ" end t))
+      (required . ,(vconcat required)) (optional . ,(vconcat optional))
+      (location . ,location) (showAs . ,show-as)
+      (online . ,(if (equal online "yes") t :json-false))
+      (transactionId . ,transaction)
+      (body . ,(let ((body (or (teams4e-calendar-compose--get "BODY") "")))
+                 (if source-only body (teams4e-compose--org-html body)))))))
 
-(defun teams4e-calendar-compose-set-time ()
-  "Choose the draft's start and duration without submitting."
+(defun teams4e-calendar-compose--duration ()
+  "Current duration in minutes."
+  (round (/ (float-time (time-subtract (teams4e-calendar-compose--time "END_AT")
+                                       (teams4e-calendar-compose--time "START_AT"))) 60)))
+
+(defun teams4e-calendar-compose--set-interval (start end)
+  "Update both ends of the draft interval using local UTC offsets."
+  (teams4e-calendar-compose--put "START_AT" (format-time-string "%Y-%m-%dT%H:%M:%S%z" start))
+  (teams4e-calendar-compose--put "END_AT" (format-time-string "%Y-%m-%dT%H:%M:%S%z" end)))
+
+(defun teams4e-calendar-compose-set-time (&optional duration-only)
+  "Choose a local date and time, or change DURATION-ONLY."
   (interactive)
-  (barf-if-buffer-read-only)
-  (let* ((start (org-read-date t t nil "Meeting start: "
-                               (teams4e-calendar-compose--time "START_AT")))
-         (minutes (read-number "Duration (minutes): " teams4e-calendar-new-duration)))
-    (unless (> minutes 0) (user-error "Duration must be positive"))
-    (teams4e-calendar-compose--put "START_AT" (format-time-string "%Y-%m-%dT%H:%M:%S%z" start))
-    (teams4e-calendar-compose--put "END_AT"
-                                  (format-time-string "%Y-%m-%dT%H:%M:%S%z"
-                                                      (time-add start (* 60 minutes))))))
+  (teams4e-calendar-compose--editable)
+  (let* ((old (teams4e-calendar-compose--time "START_AT"))
+         (start (if duration-only old (org-read-date t t nil "Starts: " old)))
+         (minutes (read-number "Duration (minutes): " (teams4e-calendar-compose--duration))))
+    (unless (and (integerp minutes) (<= 1 minutes 10080))
+      (user-error "Choose 1 to 10080 whole minutes"))
+    (teams4e-calendar-compose--set-interval start (time-add start (* 60 minutes)))
+    (teams4e-calendar-compose--render "When")))
 
-(defun teams4e-calendar-compose-add-attendee (query &optional optional)
-  "Search QUERY and add a required attendee, or OPTIONAL with a prefix."
-  (interactive (list (read-string "Attendee search: ") current-prefix-arg))
-  (barf-if-buffer-read-only)
-  (let ((buffer (current-buffer)) (property (if optional "OPTIONAL" "REQUIRED")))
-    (teams4e--search-user
-     query
-     (lambda (user)
-       (when (buffer-live-p buffer)
-         (with-current-buffer buffer
-           (barf-if-buffer-read-only)
-           (let ((email (or (teams4e--get user 'mail) (teams4e--get user 'userPrincipalName)))
-                 (old (split-string (or (teams4e-calendar-compose--get property) "") "[,; \t]+" t)))
-             (unless email (user-error "This user has no email address"))
-             (teams4e-calendar-compose--put
-              property (string-join (delete-dups (append old (list email))) ", ")))))))))
+(defun teams4e-calendar-compose--add-people (people optional)
+  "Add PEOPLE once each; OPTIONAL moves them from required and vice versa."
+  (teams4e-calendar-compose--editable)
+  (let* ((field (if optional "OPTIONAL" "REQUIRED"))
+         (other (if optional "REQUIRED" "OPTIONAL"))
+         (selected (teams4e-calendar-compose--addresses field))
+         (remaining (teams4e-calendar-compose--addresses other)))
+    (dolist (person people)
+      (let ((email (or (teams4e--get person 'mail) (teams4e--get person 'userPrincipalName))))
+        (unless (and (stringp email)
+                     (string-match-p "\\`[^[:space:]<>,;@]+@[^[:space:]<>,;@]+\\'" email))
+          (user-error "No usable email for %s" (teams4e--get person 'displayName)))
+        (unless (member-ignore-case email selected)
+          (setq selected (append selected (list email))))
+        (setq remaining (seq-remove (lambda (old) (string-equal-ignore-case old email)) remaining))))
+    (teams4e-calendar-compose--put field (string-join selected ", "))
+    (teams4e-calendar-compose--put other (string-join remaining ", "))
+    (teams4e-calendar-compose--render (if optional "Optional" "Required"))))
 
-(defun teams4e-calendar-compose-send ()
+(defun teams4e-calendar-compose-add-attendee (&optional query optional)
+  "Add recent people, email addresses or directory names from QUERY.
+With a prefix, add OPTIONAL attendees.  No chat or event is created."
+  (interactive (list nil current-prefix-arg))
+  (teams4e-calendar-compose--editable)
+  (let* ((buffer (current-buffer))
+         (pairs (unless query
+                  (mapcar (lambda (person)
+                            (cons (replace-regexp-in-string "[,;]" " " (teams4e--user-choice person))
+                                  person))
+                          (seq-filter (lambda (p) (or (teams4e--get p 'mail)
+                                                      (teams4e--get p 'userPrincipalName)))
+                                      (teams4e--known-recipient-users)))))
+         (crm-separator "[ \t]*[,;][ \t]*")
+         (entries (if query (split-string query crm-separator t)
+                    (completing-read-multiple
+                     (if optional "Optional (names or emails): " "Required (names or emails): ")
+                     pairs))))
+    (when entries
+      (teams4e--resolve-new-chat-entries
+       entries pairs
+       (lambda (people)
+         (when (buffer-live-p buffer)
+           (with-current-buffer buffer
+             (teams4e-calendar-compose--add-people people optional))))))))
+
+(defun teams4e-calendar-compose-remove-attendee ()
+  "Remove one attendee from either role."
+  (interactive)
+  (teams4e-calendar-compose--editable)
+  (let* ((roles '("REQUIRED" "OPTIONAL"))
+         (all (seq-mapcat #'teams4e-calendar-compose--addresses roles)))
+    (unless all (user-error "No attendees to remove"))
+    (let ((email (completing-read "Remove attendee: " all nil t)))
+      (dolist (role roles)
+        (teams4e-calendar-compose--put
+         role (string-join (remove email (teams4e-calendar-compose--addresses role)) ", ")))
+      (teams4e-calendar-compose--render "Required"))))
+
+(defun teams4e-calendar-compose--people ()
+  "Return only the attendee addresses needed by the availability backend."
+  `((required . ,(vconcat (teams4e-calendar-compose--addresses "REQUIRED")))
+    (optional . ,(vconcat (teams4e-calendar-compose--addresses "OPTIONAL")))))
+
+(defun teams4e-calendar-compose--pick-slot (draft fields slot)
+  "Apply SLOT from the picker only if DRAFT still has the same FIELDS."
+  (unless (and (buffer-live-p draft)
+               (equal fields (buffer-local-value 'teams4e-calendar-compose--fields draft)))
+    (user-error "Draft changed or closed; reopen availability from the draft"))
+  (let* ((start (teams4e-availability--time slot 'start))
+         (end (teams4e-availability--time slot 'end))
+         (people (teams4e-availability--participants))
+         (issues (cl-loop for person in people
+                          for status = (teams4e-availability--slot-status person slot)
+                          when (teams4e-availability--blocking-status-p status)
+                          collect (format "%s: %s" (teams4e-availability--participant-name person)
+                                          (teams4e-availability--status-name status)))))
+    (with-current-buffer draft
+      (teams4e-calendar-compose--editable)
+      (teams4e-calendar-compose--set-interval start end)
+      (setq teams4e-calendar-compose--availability
+            (cond ((null people) (propertize "Unknown" 'face 'warning))
+                  (issues (propertize (string-join issues "  /  ") 'face 'warning))
+                  (t (propertize (format "All %d free at last check" (length people)) 'face 'success))))
+      (teams4e-calendar-compose--render "When"))
+    (teams4e-availability-quit)
+    (pop-to-buffer draft)))
+
+(defun teams4e-calendar-compose-availability ()
+  "Check free/busy for this draft, without creating a temporary meeting."
+  (interactive)
+  (teams4e-calendar-compose--editable)
+  (teams4e--require-online)
+  (let* ((draft (current-buffer))
+         (fields (copy-tree teams4e-calendar-compose--fields))
+         (people (teams4e-calendar-compose--people))
+         (start (teams4e-calendar-compose--time "START_AT"))
+         (end (teams4e-calendar-compose--time "END_AT"))
+         (day (teams4e-availability--midnight
+               (if (time-less-p start (current-time)) (current-time) start)))
+         (event (cons (cons 'subject (or (teams4e-calendar-compose--get "TITLE") "New invitation"))
+                      (teams4e--proposal-slot start end)))
+         (config (current-window-configuration))
+         (buffer (generate-new-buffer "*Invitation availability*")))
+    (pop-to-buffer-same-window buffer)
+    (when (< (window-body-height) 32) (maximize-window))
+    (teams4e-availability-mode)
+    (setq teams4e-availability--source-event event
+          teams4e-availability--draft-people people
+          teams4e-availability--day day
+          teams4e-availability--window
+          (list day (teams4e-availability--midnight day (max 1 teams4e-meeting-proposal-search-days)))
+          teams4e-availability--activity-domain teams4e-meeting-proposal-activity-domain
+          teams4e-availability--window-configuration config
+          teams4e-availability--origin-frame (selected-frame)
+          teams4e-availability--pick-function
+          (lambda (slot) (teams4e-calendar-compose--pick-slot draft fields slot)))
+    (teams4e-availability--request)))
+
+(defun teams4e-calendar-compose--submit ()
   "Create this event and send invitations using the explicit draft contents.
 Retries keep the transaction ID and original payload.  Check Outlook before
 replacing a submitted draft after an ambiguous failure."
-  (interactive)
-  (unless teams4e-calendar-compose-mode (user-error "Not a calendar draft"))
+  (unless (derived-mode-p 'teams4e-calendar-compose-mode) (user-error "Not a calendar draft"))
   (when teams4e-calendar-compose--pending (user-error "This draft is already being submitted"))
   (when (teams4e-calendar-compose--get "CREATED_ID") (user-error "This meeting was already created"))
   (teams4e--require-online)
@@ -138,8 +272,8 @@ replacing a submitted draft after an ambiguous failure."
            (lambda (_status detail)
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
-                 (setq teams4e-calendar-compose--pending nil buffer-read-only nil
-                       header-line-format "Submission failed; check Outlook before replacing this draft")))
+                 (setq teams4e-calendar-compose--pending nil)
+                 (teams4e-calendar-compose--render)))
              (message "Calendar creation failed: %s" (or detail "unknown error")))))
       (condition-case error-data
           (teams4e--run-json
@@ -152,7 +286,8 @@ replacing a submitted draft after an ambiguous failure."
                  (when (buffer-live-p buffer)
                    (with-current-buffer buffer
                      (let ((inhibit-read-only t)) (teams4e-calendar-compose--put "CREATED_ID" id))
-                     (setq teams4e-calendar-compose--pending nil header-line-format "Meeting created")))
+                     (setq teams4e-calendar-compose--pending nil)
+                     (teams4e-calendar-compose--render)))
                  (when (buffer-live-p owner)
                    (with-current-buffer owner
                      (when (and (equal calendar teams4e-calendar--id)
@@ -169,24 +304,216 @@ replacing a submitted draft after an ambiguous failure."
            failure)
         (error (funcall failure nil (error-message-string error-data)))))))
 
+(defun teams4e-calendar-compose--finish-body (&optional cancel)
+  "Return to the invitation and keep changes unless CANCEL."
+  (interactive)
+  (let ((draft teams4e-calendar-compose--parent)
+        (body (save-restriction
+                (widen)
+                (buffer-substring-no-properties (point-min) (point-max)))))
+    (unless (buffer-live-p draft) (user-error "Draft closed; copy your notes before leaving"))
+    (with-current-buffer draft
+      (unless cancel
+        (teams4e-calendar-compose--editable)
+        (teams4e-calendar-compose--put "BODY" body))
+      (teams4e-calendar-compose--render "Agenda"))
+    (set-buffer-modified-p nil)
+    (kill-buffer (current-buffer))
+    (pop-to-buffer-same-window draft)))
+
+(defun teams4e-calendar-compose-body ()
+  "Edit only the Org agenda.  Finishing this edit never submits an invitation."
+  (interactive)
+  (teams4e-calendar-compose--editable)
+  (if (buffer-live-p teams4e-calendar-compose--editor)
+      (pop-to-buffer teams4e-calendar-compose--editor)
+    (let ((draft (current-buffer))
+          (source (teams4e-calendar-compose--get "BODY")))
+      (setq teams4e-calendar-compose--editor (generate-new-buffer "*Invitation agenda*"))
+      (pop-to-buffer-same-window teams4e-calendar-compose--editor)
+      (org-mode)
+      (setq-local teams4e-calendar-compose--parent draft
+                  header-line-format " Agenda (Org)    C-c C-c  Keep changes    C-c C-k  Cancel")
+      (insert (or source ""))
+      (set-buffer-modified-p nil)
+      (use-local-map (copy-keymap org-mode-map))
+      (local-set-key (kbd "C-c C-c") #'teams4e-calendar-compose--finish-body)
+      (local-set-key (kbd "C-c C-k") (lambda () (interactive) (teams4e-calendar-compose--finish-body t)))
+      (visual-line-mode 1)
+      (when (bound-and-true-p evil-local-mode) (evil-insert-state)))))
+
+(defun teams4e-calendar-compose-send ()
+  "Show the invitation first; submit only on a second explicit action."
+  (interactive)
+  (unless (derived-mode-p 'teams4e-calendar-compose-mode) (user-error "Not a calendar draft"))
+  (when (buffer-live-p teams4e-calendar-compose--editor)
+    (user-error "Finish editing the agenda first (b)"))
+  (when (or teams4e-calendar-compose--pending (teams4e-calendar-compose--get "CREATED_ID"))
+    (user-error "Already submitted"))
+  (let ((source (teams4e-calendar-compose--payload t)))
+    (teams4e-compose--check-org-source (alist-get 'body source))
+    (unless (time-less-p (current-time) (teams4e-calendar-compose--time "START_AT"))
+      (user-error "Choose a future start time (w)"))
+    (if (equal teams4e-calendar-compose--review source)
+        (teams4e-calendar-compose--submit)
+      (setq teams4e-calendar-compose--review source)
+      (teams4e-calendar-compose--render)
+      (goto-char (point-min)))))
+
+(defun teams4e-calendar-compose-back ()
+  "Leave review or return to the agenda, keeping this draft."
+  (interactive)
+  (if teams4e-calendar-compose--review
+      (progn (setq teams4e-calendar-compose--review nil)
+             (teams4e-calendar-compose--render))
+    (quit-window)))
+
+(defun teams4e-calendar-compose--field (name prompt)
+  "Edit the single-line field NAME with PROMPT."
+  (teams4e-calendar-compose--editable)
+  (let ((text (string-trim (read-string prompt (teams4e-calendar-compose--get name)))))
+    (when (string-match-p "[\n\r]" text) (user-error "Enter a single line"))
+    (teams4e-calendar-compose--put name text)))
+
+(defconst teams4e-calendar-compose--actions
+  '(("t" "Title") ("a" "Required") ("o" "Optional") ("x" "Remove")
+    ("w" "When") ("d" "Duration") ("f" "Find time")
+    ("l" "Location") ("m" "Teams link") ("s" "Show as") ("b" "Agenda")))
+
+(defun teams4e-calendar-compose--edit (field)
+  "Run the action corresponding to FIELD."
+  (teams4e-calendar-compose--editable)
+  (pcase field
+    ("Title" (teams4e-calendar-compose--field "TITLE" "Title: "))
+    ("Required" (call-interactively #'teams4e-calendar-compose-add-attendee))
+    ("Optional" (teams4e-calendar-compose-add-attendee nil t))
+    ("Remove" (teams4e-calendar-compose-remove-attendee))
+    ("When" (teams4e-calendar-compose-set-time))
+    ("Duration" (teams4e-calendar-compose-set-time t))
+    ("Find time" (teams4e-calendar-compose-availability))
+    ("Location" (teams4e-calendar-compose--field "LOCATION" "Location: "))
+    ("Teams link" (teams4e-calendar-compose--put
+                   "TEAMS" (if (equal (teams4e-calendar-compose--get "TEAMS") "yes") "no" "yes")))
+    ("Show as"
+     (teams4e-calendar-compose--put
+      "SHOW_AS" (cdr (assoc (completing-read "Show as: " teams4e-calendar-compose--statuses nil t
+                                            nil nil "Busy")
+                            teams4e-calendar-compose--statuses))))
+    ("Agenda" (teams4e-calendar-compose-body)))
+  (when (member field '("Title" "Location" "Teams link" "Show as"))
+    (teams4e-calendar-compose--render (if (equal field "Title") "Required" field))))
+
+(defun teams4e-calendar-compose--render (&optional focus)
+  "Project the draft into a form or final review.  Keep point on FOCUS."
+  (let* ((inhibit-read-only t)
+         (start (teams4e-calendar-compose--time "START_AT"))
+         (end (teams4e-calendar-compose--time "END_AT"))
+         (count (+ (length (teams4e-calendar-compose--addresses "REQUIRED"))
+                   (length (teams4e-calendar-compose--addresses "OPTIONAL"))))
+         (done (teams4e-calendar-compose--get "CREATED_ID"))
+         (review teams4e-calendar-compose--review)
+         (retry (teams4e-calendar-compose--get "SUBMITTED_HASH"))
+         (locked (or review retry done))
+         (verb (cond ((not review) (if (> count 0) "Review invitation" "Review appointment"))
+                     ((> count 0) (format "Send to %d attendee%s" count (if (= 1 count) "" "s")))
+                     (t "Save appointment")))
+         position)
+    (setq header-line-format
+          (cond (done " Calendar   Created")
+                (review (concat " Review     C-c C-c  " verb "     q  Back"))
+                (t " New event     TAB  Next     RET  Edit     C-c C-c  Review     q  Leave")))
+    (erase-buffer)
+    (insert "\n  " (propertize (or (teams4e-calendar-compose--get "CALENDAR_NAME") "Primary calendar")
+                             'face 'shadow) "\n\n")
+    (cl-labels
+        ((row (label value &optional placeholder face)
+           (let* ((empty (or (null value) (string-empty-p value)))
+                  (key (car (rassoc (list label) teams4e-calendar-compose--actions)))
+                  (prefix (if locked "  " (format "  %s   " key)))
+                  (text (concat (propertize prefix 'face 'font-lock-keyword-face)
+                                (propertize (format "%-13s" label) 'face 'bold)
+                                (if empty (propertize (or placeholder "None") 'face 'shadow)
+                                  (if face (propertize value 'face face) value)))))
+             (when (equal label (or focus "Title")) (setq position (point)))
+             (if locked (insert text)
+               (insert-text-button text 'follow-link t 'mouse-face 'highlight
+                                   'action (lambda (_) (teams4e-calendar-compose--edit label))))
+             (insert "\n"))))
+      (row "Title" (teams4e-calendar-compose--get "TITLE") "Add a meeting title"
+           '(:inherit font-lock-function-name-face :weight bold))
+      (row "Required" (teams4e-calendar-compose--get "REQUIRED") (if locked "None" "Add people or emails"))
+      (row "Optional" (teams4e-calendar-compose--get "OPTIONAL") (if locked "None" "Add optional guests"))
+      (when (and (> count 0) (not locked)) (row "Remove" "Choose a guest to remove" nil 'shadow))
+      (insert "\n")
+      (row "When" (concat (format-time-string "%a %d %b %Y   %H:%M" start)
+                          (format-time-string
+                           (if (equal (format-time-string "%F" start) (format-time-string "%F" end))
+                               " - %H:%M %Z" " - %a %d %b %H:%M %Z") end))
+           nil (if (time-less-p (current-time) start) 'bold 'warning))
+      (row "Duration" (format "%d min" (teams4e-calendar-compose--duration)))
+      (unless done
+        (row (if locked "Availability" "Find time") (or teams4e-calendar-compose--availability
+                             (if locked "Availability not checked"
+                               (propertize "Compare calendars" 'face 'link)))))
+      (insert "\n")
+      (row "Location" (teams4e-calendar-compose--get "LOCATION") (if locked "None" "Add a room or address"))
+      (row "Teams link" (if (equal "yes" (teams4e-calendar-compose--get "TEAMS")) "On" "Off"))
+      (row "Show as" (car (rassoc (teams4e-calendar-compose--get "SHOW_AS")
+                                  teams4e-calendar-compose--statuses)))
+      (insert "\n")
+      (row "Agenda" (unless locked "Edit in Org")
+           (if (teams4e-calendar-compose--get "BODY") "" "None"))
+      (when-let ((body (teams4e-calendar-compose--get "BODY")))
+        (insert "  " (replace-regexp-in-string "\n" "\n  " body) "\n")))
+    (insert "\n  ")
+    (cond (done (insert (propertize "Event created" 'face 'success)))
+          (t
+           (when retry
+             (insert (propertize "Check Outlook before retrying this invitation.\n  " 'face 'warning)))
+           (insert-text-button verb
+                               'action (lambda (_) (teams4e-calendar-compose-send))
+                               'follow-link t)
+           (when review
+             (insert "      ")
+             (insert-text-button "Back" 'follow-link t
+                                 'action (lambda (_) (teams4e-calendar-compose-back))))))
+    (insert "\n")
+    (goto-char (or position (point-min)))))
+
 (defvar teams4e-calendar-compose-mode-map
   (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map special-mode-map)
+    (dolist (binding teams4e-calendar-compose--actions)
+      (let ((field (cadr binding)))
+        (define-key map (kbd (car binding))
+                    (lambda () (interactive) (teams4e-calendar-compose--edit field)))))
+    (dolist (key '("TAB" "<tab>" "j")) (define-key map (kbd key) #'forward-button))
+    (dolist (key '("<backtab>" "k")) (define-key map (kbd key) #'backward-button))
+    (define-key map (kbd "RET") #'push-button)
     (define-key map (kbd "C-c C-c") #'teams4e-calendar-compose-send)
     (define-key map (kbd "C-c C-a") #'teams4e-calendar-compose-add-attendee)
     (define-key map (kbd "C-c C-t") #'teams4e-calendar-compose-set-time)
-    (define-key map (kbd "C-c C-k") #'quit-window)
+    (define-key map (kbd "C-c C-k") #'teams4e-calendar-compose-back)
+    (define-key map (kbd "q") #'teams4e-calendar-compose-back)
     map))
 
-(define-minor-mode teams4e-calendar-compose-mode
-  "Edit a meeting draft in Org.  C-c C-c explicitly creates it and sends invitations."
-  :lighter " Calendar-Draft")
+(define-derived-mode teams4e-calendar-compose-mode special-mode "Invitation"
+  "Compose an appointment or meeting.  C-c C-c reviews, then confirms."
+  (setq-local truncate-lines nil word-wrap t)
+  (buffer-disable-undo)
+  (hl-line-mode 1))
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'teams4e-calendar-compose-mode 'motion)
+  (evil-make-overriding-map teams4e-calendar-compose-mode-map 'motion))
 
 ;;;###autoload
 (defun teams4e-calendar-create ()
-  "Open and return an editable Org meeting draft, without sending or fetching."
+  "Open a meeting form, without sending or fetching."
   (interactive)
   (let* ((owner (and (derived-mode-p 'teams4e-calendar-mode) (current-buffer)))
          (calendar (if owner teams4e-calendar--id teams4e-calendar-id))
+         (name (if owner teams4e-calendar--name (if calendar "Configured calendar" "Primary calendar")))
          (day (and owner (get-text-property (point) 'teams4e-calendar-day-time)))
          (item (and owner (get-text-property (point) 'teams4e-calendar-item)))
          (slot (and (eq (car-safe item) 'slot) item))
@@ -194,6 +521,10 @@ replacing a submitted draft after an ambiguous failure."
                     (and day (time-add day (* 3600 (car teams4e-calendar-work-hours))))
                     (* 1800 (ceiling (/ (float-time) 1800)))))
          end buffer)
+    (when (and day (not slot)
+               (equal (format-time-string "%F" day) (format-time-string "%F"))
+               (not (time-less-p (current-time) start)))
+      (setq start (* 1800 (1+ (floor (/ (float-time) 1800))))))
     (when slot
       (unless (and (equal (teams4e-calendar--key) teams4e-calendar--loaded-key)
                    (not teams4e-calendar--loading) (not teams4e-calendar--error))
@@ -204,27 +535,24 @@ replacing a submitted draft after an ambiguous failure."
     (when slot (setq end (seconds-to-time (min (float-time end) (nth 3 slot)))))
     (setq buffer (generate-new-buffer "*Calendar Draft*"))
     (with-current-buffer buffer
-      (org-mode)
-      (insert "* New meeting\n:PROPERTIES:\n:END:\n\n")
+      (teams4e-calendar-compose-mode)
       (setq-local teams4e-calendar--owner owner)
-      (dolist (entry `(("START_AT" . ,(format-time-string "%Y-%m-%dT%H:%M:%S%z" start))
-                       ("END_AT" . ,(format-time-string "%Y-%m-%dT%H:%M:%S%z" end))
+      (teams4e-calendar-compose--set-interval start end)
+      (dolist (entry `(("CALENDAR_NAME" . ,name)
                        ("REQUIRED" . "") ("OPTIONAL" . "") ("LOCATION" . "")
                        ("TEAMS" . ,(if teams4e-calendar-new-online-meeting "yes" "no"))
                        ("SHOW_AS" . "busy") ("CALENDAR_ID" . ,(or calendar "")) ("TRANSACTION_ID" . ,(org-id-uuid))))
         (teams4e-calendar-compose--put (car entry) (cdr entry)))
-      (teams4e-calendar-compose-mode 1)
-      (org-show-all)
-      (goto-char (point-min))
-      (end-of-line))
-    (pop-to-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)))
+      (teams4e-calendar-compose--render))
+    (pop-to-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
+                            (window-height . 0.60)))
     buffer))
 
 ;;;###autoload
 (defun teams4e-calendar-block-time (minutes)
   "Draft MINUTES of personal focus time in this calendar without submitting.
 Use the free slot at point if it fits, otherwise offer the free-slot chooser.
-The Org draft has no attendees or Teams link.
+The draft has no attendees or Teams link.
 Only explicit submission saves it."
   (interactive (list (read-number "Focus block (minutes): " teams4e-calendar-focus-duration)))
   (unless (derived-mode-p 'teams4e-calendar-mode) (user-error "Open a calendar agenda first"))
@@ -243,9 +571,8 @@ Only explicit submission saves it."
          (teams4e-calendar-new-online-meeting nil)
          (buffer (teams4e-calendar-create)))
     (with-current-buffer buffer
-      (goto-char (point-min))
-      (org-edit-headline "Focus time")
-      (end-of-line))
+      (teams4e-calendar-compose--put "TITLE" "Focus time")
+      (teams4e-calendar-compose--render))
     buffer))
 
 (provide 'teams4e-calendar-create)

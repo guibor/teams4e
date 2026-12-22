@@ -407,7 +407,7 @@
   (let (result redact-next)
     (dolist (arg args (nreverse result))
       (push (if redact-next "<content redacted>" arg) result)
-      (setq redact-next (member arg '("--message" "--comment" "--payload"))))))
+      (setq redact-next (member arg '("--message" "--comment" "--payload" "--draft"))))))
 
 (defun teams4e--performance-operation (args)
   "Return a content-free operation label for backend ARGS."

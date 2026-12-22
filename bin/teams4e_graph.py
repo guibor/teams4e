@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from teams4e_cache import TeamsCache
-from teams4e_calendar import calendar_draft_payload
+from teams4e_calendar import calendar_attendees, calendar_draft_payload
 from teams4e_http import GraphReadTransport
 from teams4e_history import bounded_history
 from teams4e_mock import MockTenant, mock_enabled
@@ -2129,6 +2129,26 @@ def get_meeting_availability(
   }
 
 
+def draft_availability(args: list[str], access_token: str) -> dict[str, Any]:
+  """Read schedules without creating a placeholder event or posting a proposal."""
+  start = str(option(args, "--searchStart"))
+  end = str(option(args, "--searchEnd"))
+  calendar_range(start, end)
+  interval = integer_option(args, "--availabilityInterval", 30, minimum=5)
+  try:
+    attendees = calendar_attendees(json.loads(str(option(args, "--payload"))))
+  except ValueError as error:
+    raise BackendError(str(error)) from error
+  people = meeting_schedule_participants(
+      {"attendees": attendees, "isOrganizer": True}, meeting_profile(access_token))
+  if not any(person["isSelf"] for person in people):
+    raise BackendError("No address available for your calendar")
+  schedules, errors = get_meeting_schedules(people, start, end, interval, access_token)
+  enrich_own_schedule(schedules, people, start, end, access_token)
+  return {"participants": people, "schedules": schedules,
+          "scheduleError": "; ".join(dict.fromkeys(errors)) or None}
+
+
 def create_calendar_event(draft: dict[str, Any], access_token: str,
                           calendar_id: str | None = None) -> dict[str, Any]:
   """Create only on explicit submission; transactionId protects identical retries."""
@@ -3875,6 +3895,8 @@ def execute(
         str(option(args, "--start")), str(option(args, "--end")), access_token,
         calendar_id=option(args, "--calendarId", required=False),
     )
+  elif args[:3] == ["teams", "calendar", "availability"]:
+    result = draft_availability(args, access_token)
   elif args[:4] == ["teams", "calendar", "event", "create"]:
     try:
       draft = json.loads(str(option(args, "--draft")))

@@ -642,7 +642,7 @@ overlapping meetings are still separate entries.
 A compact working-hours map makes the day's shape visible without expanding it:
 free time, occupied intervals, genuine overlaps, and unknown availability have
 distinct marks. `F` finds a future free slot using completion (`C-u F` changes
-the minimum duration), and `+` opens an Org meeting draft that fits the selected
+the minimum duration), and `+` opens a meeting form that fits the selected
 gap. `!` visits invitations still needing a response; `C-u !` goes backward.
 These commands reuse the loaded calendar and never send invitations or responses
 just by browsing. See [calendar planning](CALENDAR.md#plan-from-the-agenda) for
@@ -651,7 +651,7 @@ the defaults, customizations, and limits of this single-calendar view.
 For quick planning, `s` jumps to a visible meeting without changing your filter;
 `}` / `{` cycle through conflicts and unfold their per-meeting actions. `B`
 drafts a personal focus block in a fitting free slot, with no attendees or Teams
-link. The draft stays editable in Org and is saved only on explicit submission.
+link. Review the draft before saving it to your calendar.
 
 `W` opens the week-at-a-glance overview: each day's blocked/free working hours,
 longest free stretch, blocking-event count, conflicts, and unanswered invitations.
@@ -661,12 +661,11 @@ your actual active bindings rather than hard-coded defaults. Both features reuse
 the current snapshot; see [overview and actions](CALENDAR.md#overview-and-actions)
 for metric definitions and customization.
 
-`+` opens an Org meeting draft beside the agenda. Edit its title, times,
-required/optional attendees, location, and description; `C-c C-a` searches the
-directory and `C-c C-t` chooses a time. Only `C-c C-c` creates the event and sends
-invitations. Org descriptions become HTML, and the optional Teams link is created
-by Outlook. This first version supports single timed events, not recurring or
-all-day creation. See [meeting drafts and retry behavior](CALENDAR.md#create-a-meeting).
+`+` opens a [new invitation](CALENDAR.md#create-a-meeting). Set a title with
+`t`, add required (`a`) and optional (`o`) guests, then use `f` to compare
+calendars before creating anything. In the picker, `a` ranks times and `RET`
+returns your choice to the form. Write the agenda in Org with `b`. In the
+form, `C-c C-c` reviews the invitation; repeat to send, or `q` to edit.
 
 It reuses your existing token provider and rate-limited backend, fetching only
 the displayed range. Reopening does not reload; `g` or a prefix argument does.

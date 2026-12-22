@@ -41,7 +41,7 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `/` | Filter subject, location, or organizer; empty input clears |
 | `x` | Include / hide declined and cancelled events |
 | `c` | Choose a calendar returned by Microsoft Graph |
-| `+` | Compose a new single timed event in an Org draft |
+| `+` | Draft a timed invitation, compare calendars, or save an appointment |
 | `a` | Invitation action menu: `a` accept, `t` tentative, `d` decline, `f` Follow in Outlook, `r` change time |
 | `f`, `a f` | Open the invitation in Outlook; click Follow there |
 | `r`, `A` | Availability workspace: propose a time, or reschedule your own event |
@@ -157,12 +157,12 @@ the same working hours and minimum-gap settings as the agenda. `C-u F` asks how
 many minutes you need. An ongoing gap starts at the next five-minute boundary,
 not in the past. The choices state the remaining duration and timezone.
 
-After choosing a gap, `+` starts an editable Org draft inside it. Its default
+After choosing a gap, `+` starts a draft inside it. Its default
 duration is shortened when needed to fit the gap, including when point is on a
 scaled gap's continuation line. Elapsed slots and incomplete data are rejected.
 The gap is **not reserved**; availability may change before submission. Edit the
-time or people normally, and only `C-c C-c` creates the event and sends invitations.
-Finding time and opening the draft make no requests.
+time or people normally. Finding a gap and opening the draft make no requests.
+Use `f` in the form to check other calendars.
 
 `!` (`teams4e-calendar-next-response`) cycles through visible invitations that
 have no RSVP and have not ended; `C-u !` goes backward. It skips accepted,
@@ -184,16 +184,11 @@ reschedules, or fetches events.
 
 `B` (`teams4e-calendar-block-time`) asks for a focus duration, initially 60 minutes
 (`teams4e-calendar-focus-duration`). It uses the free slot at point when it fits;
-otherwise completion offers suitable slots in the loaded range. It opens an Org
+otherwise completion offers suitable slots in the loaded range. It opens a
 draft titled **Focus time**, marked Busy, with no attendees and no Teams link.
 The standard meeting defaults are unchanged. Edit the title or notes as usual;
-only `C-c C-c` saves the block to the selected calendar. No time is reserved while
+review with `C-c C-c` and repeat to save. No time is reserved while
 you draft, and this still considers only the selected calendar's availability.
-
-![Personal focus draft beside the agenda in real Emacs with Moe](assets/calendar-focus-draft.png)
-
-This synthetic example freezes the planning clock at 08:00; it opens a draft
-for the next free hour without submitting anything to a calendar service.
 
 Overlap summaries appear just below the day heading, with exact intervals and
 labels such as `C1`. The affected event titles carry matching labels. This
@@ -336,31 +331,45 @@ requires a working token and network.
 
 ## Create a Meeting
 
-Press `+` in the agenda, or run `M-x teams4e-calendar-create`. This opens an
-editable Org draft beside the calendar. Opening the draft does not fetch or send
-anything. The first heading is the title; the text below its property drawer is
-the description, exported to HTML with the same safe Org renderer as chat replies.
-Includes, setup files, macros, and executable export directives are rejected.
+Press `+` in the agenda, ideally on a free gap, or run `M-x teams4e-calendar-create`.
+The invitation form opens on the title without fetching anything. Click a
+field, use `j` / `k` or `TAB` / `S-TAB` and `RET`, or use a field's shortcut.
 
-The drawer contains `START_AT` and `END_AT` (ISO timestamps with an explicit UTC
-offset), `REQUIRED` and `OPTIONAL` (comma-separated email addresses), `LOCATION`,
-`TEAMS` (`yes` or `no`), and `SHOW_AS`. The selected calendar is retained in
-`CALENDAR_ID`; an empty value means the primary calendar. Keep `TRANSACTION_ID`:
-it allows Graph to recognize retries of the same creation request.
+For example, to arrange a 45-minute review, press `t` for the title, `a` for
+required guests and `d` for 45 minutes. Press `f`, then `a` for the best times.
+Select a row and press `RET`. The time and any conflicts appear in your draft.
+No invitation has been sent and no slot has been reserved.
 
 | Default draft key | Action |
 | --- | --- |
-| `C-c C-t` | Choose start time with Org's date reader and enter a duration |
-| `C-c C-a` | Search the existing directory and add a required attendee |
-| `C-u C-c C-a` | Add an optional attendee |
-| `C-c C-c` | **Create the event and send invitations** |
-| `C-c C-k` | Leave the draft pane without submitting; the draft remains a buffer |
+| `t` | Title |
+| `a` / `o` | Add required / optional guests from recent people, email addresses or directory names. Separate entries with commas or semicolons. |
+| `x` | Remove someone. To change roles, simply add them in the other role. |
+| `w` / `d` | Choose local date, time and duration / change duration only |
+| `f` | Find time with participants |
+| `l` / `m` / `s` | Location / toggle Teams link / show as busy, free, tentative, away or working elsewhere |
+| `b` | Edit the agenda in Org. In that editor `C-c C-c` keeps the notes, `C-c C-k` discards those edits. Neither sends. |
+| `C-c C-c` | Review the invitation. Press again in review to send or save. |
+| `q` / `C-c C-k` | Back from review, or leave the draft in an Emacs buffer |
+
+**Find time.** The picker uses the signed-in user's primary calendar for
+personal conflicts, even when saving to another calendar. Shared calendars
+show only what the service returns. Missing or denied schedules are unknown,
+not free. Changing guests or times clears the previous check.
+
+Use `[` / `]` to change day, `d` for the timeline, `f` for common free stretches,
+`b` for calendar blocks and `C` for the companion pane. `a` ranks future slots by
+required people available (including you), then total availability, then
+distance from the draft time. `w` toggles configured work hours versus all
+hours. `m` enters an exact time. `q` leaves the draft unchanged. This requires
+the matching backend with `teams calendar availability`. The check does not
+include the meeting title or agenda.
 
 The default duration is 30 minutes and a Teams link is requested by default.
 Customize `teams4e-calendar-new-duration`, `teams4e-calendar-new-online-meeting`,
 and `teams4e-calendar-compose-mode-map`. Without attendees, the draft creates an
-appointment. Set `TEAMS` to `no` for an ordinary non-online event. No hidden
-confirmation step follows `C-c C-c`: inspect the draft before invoking it.
+appointment. Turn off the Teams link with `m` for an ordinary offline event.
+Agenda notes become HTML using the same restricted Org exporter as chat replies.
 
 An in-flight draft cannot be submitted twice. Success records `CREATED_ID` and
 updates the owning agenda snapshot when the event is in its loaded range.
@@ -370,15 +379,12 @@ or changing the submitted draft**. Changed submissions are blocked to avoid
 accidentally sending a second invitation. `C-c C-k` does not cancel a request
 already in flight, nor delete an event already created.
 
-This first version creates single timed events only: no recurrence, all-day
-creation, attachments, room booking, or participant-availability picker before
-creation. Existing events still have their availability/rescheduling workspace.
+Creation supports single timed events only: no recurrence, all-day creation,
+attachments or room booking. A location is a label, not a room reservation.
 Creation uses the selected user's calendar and existing token, requiring already
 authorized `Calendars.ReadWrite`; teams4e does not request more permissions.
 Teams-link availability depends on the account/calendar's supported providers.
 See Microsoft's [create-event API](https://learn.microsoft.com/en-us/graph/api/calendar-post-events?view=graph-rest-1.0).
-
-![Org meeting draft beside the agenda in real Emacs with Moe](assets/calendar-draft.png)
 
 The calendar images use synthetic data in Emacs 29.3 with Moe Dark and Iosevka.
 See [capture provenance](assets/calendar-capture.json) and the

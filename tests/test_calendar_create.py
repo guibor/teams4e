@@ -28,6 +28,41 @@ def draft():
 
 
 class CalendarCreateTests(unittest.TestCase):
+    def availability_args(self):
+        return ["teams", "calendar", "availability",
+                "--payload", json.dumps({k: draft()[k] for k in ("required", "optional")}),
+                "--searchStart", "2026-10-06T00:00:00Z", "--searchEnd", "2026-10-13T00:00:00Z",
+                "--availabilityInterval", "15"]
+
+    def test_draft_availability_uses_only_read_services_without_event_id(self):
+        profile = {"mail": "me@example.test"}
+        with mock.patch.object(backend, "mock_enabled", return_value=False), \
+             mock.patch.object(backend, "ensure_graph_token", return_value="token"), \
+             mock.patch.object(backend, "meeting_profile", return_value=profile), \
+             mock.patch.object(backend, "graph_json", return_value={"value": []}) as request, \
+             mock.patch.object(backend, "graph_collection_with_metadata",
+                               return_value=([], None, True)) as own:
+            result, _ = backend.execute(self.availability_args())
+        self.assertEqual(1, request.call_count)
+        self.assertEqual("/me/calendar/getSchedule", request.call_args.args[0])
+        self.assertEqual(15, request.call_args.kwargs["payload"]["availabilityViewInterval"])
+        self.assertTrue(own.call_args.args[0].startswith("/me/calendarView?"))
+        self.assertEqual(["me@example.test", "one@example.test", "two@example.test"],
+                         [p["email"] for p in result["participants"]])
+        self.assertEqual("optional", result["participants"][-1]["type"])
+        self.assertTrue(result["schedules"][0]["detailsComplete"])
+        self.assertIn("error", result["schedules"][1])
+
+    def test_mock_availability_never_creates_an_invitation(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.dict("os.environ", {"TEAMS4E_MOCK_STATE": str(Path(directory) / "mock.json")}):
+            tenant = MockTenant()
+            before = copy.deepcopy(tenant.state)
+            result = tenant.execute(self.availability_args())
+            self.assertEqual(before, tenant.state)
+            self.assertEqual(3, len(result["schedules"]))
+            self.assertTrue(result["participants"][0]["isSelf"])
+
     def test_explicit_create_targets_selected_calendar_and_normalizes_dates(self):
         with mock.patch.object(backend, "graph_json", return_value={"id": "created"}) as post:
             result = backend.create_calendar_event(draft(), "token", "cal/id")
