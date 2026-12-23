@@ -388,14 +388,11 @@ and exports are unchanged. In a message body, a tagged name uses a plum or
 lavender accent rather than the author's header face. To change that accent,
 use `M-x customize-face RET teams4e-mention RET`.
 
-Press `f` on a message to forward it. The recipient picker includes the same
-cache-first all-chat directory used by `M`, plus cached people. Choose any
-existing direct, group, or meeting chat; enter an unmatched person to search
-the server; or choose **Choose multiple people**. The shortcut `a F` goes
-directly to this picker. After **Done**, press `RET` to forward separately
-to each person, or `g` for a shared conversation.
-Explicit older-chat search and email entry remain available. Forwarding opens
-an editable draft and never sends immediately.
+Press `f` on a message to forward it to an existing chat or one or more
+people. Choose a chat to open its draft directly. Choose a person to start
+a list: press `RET` again on **Done**, or type another name. `a F` opens
+the same picker with people only. Pick a **Remove:** row to change your
+mind. Forwarding appends the message to an editable draft without sending.
 See [forwarding and recipient lookup](USAGE.md#composition).
 
 On a chat or channel message, press `+` to react by name: `fire` (the default),
@@ -454,13 +451,16 @@ or synchronized inbox representation.
 Press **`N`** (`M-x teams4e-new-chat`) for a genuinely new conversation. The
 participant chooser opens immediately from people already represented by loaded
 chats and messages, then merges the existing private SQLite recipient cache in
-the background. Pick people one at a time with fuzzy completion, choose
-**Done - create chat**, then choose how to deliver to multiple people:
+the background. After each selection, **Done** is first, followed by a
+**Remove:** row for each person. `DEL` on empty input undoes the last addition.
+Type another name to keep adding, or press `RET` on **Done**. For several
+people, review the addresses and choose:
 
 - `RET` or `d`: write once, then use `C-c C-c` to send a separate private
   message in each person's one-to-one chat.
 - `g`: create one shared group. Everyone sees the same conversation.
   Enter a group name or leave it blank for an unnamed group.
+- `e`: edit the list before any chat is created.
 
 A sender from any cached
 chat or channel message remains discoverable even when old chat metadata lacks

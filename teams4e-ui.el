@@ -257,6 +257,7 @@
 (declare-function teams4e-compose--display "teams4e-compose" (buffer origin target))
 (declare-function teams4e-compose--render-body "teams4e-compose" (source))
 (declare-function teams4e-compose--save-draft "teams4e-advanced" ())
+(declare-function teams4e-forward-message "teams4e-advanced" (&optional multiple))
 (declare-function teams4e--create-new-chat-for-people "teams4e-advanced" (people))
 (defvar teams4e-compose--register-image)
 (declare-function teams4e-compose--image-directory "teams4e-compose" ())

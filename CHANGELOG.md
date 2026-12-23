@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Share an editable recipient picker across `N`, `f` and `a F`. Keep Done
+  first, remove individual recipients, undo with `DEL` on empty input,
+  and use `e` to revise the list at the delivery prompt. Forwarding no
+  longer waits for the entire chat directory before showing recipients.
+
 - In Calendar use `P` for a time grid, `i` for the invitation inbox, or `X`
   for exact conflicts. Draft from a selected free half hour and return with
   `q`. These views share the agenda snapshot and need no new backend commands.

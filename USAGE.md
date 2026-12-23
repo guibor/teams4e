@@ -118,14 +118,21 @@ forwarded/quoted content, and attachment links. It does not reupload files or
 grant access to protected links. An existing destination draft is preserved
 and the forward is appended.
 
-The forwarding picker uses the cache-first complete chat directory, not only the
-current inbox or bookmark, and combines it with people from the existing private
-SQLite cache. Duplicate names show addresses and IDs. Type a missing name and
-press `RET` to search the tenant directory. To forward to several people,
-press **`a F`** on the message, or choose **Choose multiple people** from `f`.
-Select each person with `RET`, then choose **Done**. Press `RET` for separate
-private DMs or `g` for one shared group. Review the draft and send with `C-c C-c`.
-To use an existing named group instead, pick its chat directly with `f`.
+With `f`, choose an existing **Chat:** to open its draft directly, or choose
+people as you would with `N`. `a F` shows only people. Both start with loaded
+recipients and add private SQLite results in the background, without waiting
+for a full directory refresh. Use **Find older chat on server...** for a
+missing conversation, or type an unmatched name to search for a person.
+
+For example, choose Ada, then type Grace and press `RET`. The first three
+rows are **Done (2 selected)**, **Remove: Ada** and **Remove: Grace**.
+Choose a removal row to drop just that person. With Orderless you can also
+type `rem ada` to narrow to Ada's row. `DEL` on an empty prompt undoes the
+last addition; with text in the prompt it still deletes text. Removing
+everyone brings back existing chats in `f`. `C-g` in the picker cancels.
+Press `RET` on **Done** to review delivery. For several people, `RET` opens
+separate DMs, `g` creates one shared group, and `e` returns to the list.
+Review the draft and send with `C-c C-c`.
 
 Directory access and chat creation still depend on tenant permissions; no new
 permissions are requested. Older/custom backends fall back to loaded chats and
@@ -266,6 +273,7 @@ email/UPN input is accepted as a fallback. For multiple people:
   same message privately to each person, in order. Scheduling requires
   individual drafts.
 - `g` opens one shared group. A blank name means an unnamed group, not DMs.
+- `e` returns to the same picker to add or remove people before creating a chat.
 
 If delivery stops, the draft keeps only unconfirmed recipients. Check the
 first person's chat before pressing `C-c C-c` again. Choose `s` if it arrived,

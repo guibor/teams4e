@@ -3287,14 +3287,7 @@ destination is preserved, with the forward appended."
 
 (defun teams4e--select-forward-people (callback)
   "Choose participants, then pass their delivery target to CALLBACK."
-  (let ((origin (current-buffer)))
-    (teams4e--pick-chat-people
-     (lambda (people)
-       (when (buffer-live-p origin)
-         (teams4e--create-chat-for-people
-          people (lambda (target)
-                   (when (buffer-live-p origin)
-                     (with-current-buffer origin (funcall callback target))))))))))
+  (teams4e--select-forward-target callback t))
 
 (defun teams4e--forward-person-target (person callback)
   "Resolve PERSON's identity and pass a draft target to CALLBACK, without sending."
@@ -3317,94 +3310,21 @@ destination is preserved, with the forward appended."
          (teams4e--forward-person-target profile callback))))
      (t (user-error "No usable identity for this person; use directory search")))))
 
-(defun teams4e--choose-forward-target (chats users callback)
-  "Choose from CHATS and USERS, or explicitly search the server for CALLBACK."
-  (let* ((search "Search people on server...")
-         (older "Find older chat on server...")
-         (email "Enter recipient email...")
-         (new-chat "Choose multiple people (separate DMs or shared chat)...")
-         (seen (make-hash-table :test #'equal)) pairs)
-    (dolist (person users)
-      (let ((id (or (teams4e--get person 'id) (teams4e--get person 'mail))))
-        (when (and id (not (equal id teams4e--connected-user-id))
-                   (not (gethash id seen)))
-          (puthash id t seen)
-          (push (cons (format "Person: %s [%s]" (teams4e--user-choice person) id)
-                      (cons 'person person)) pairs))))
-    (clrhash seen)
-    (dolist (chat chats)
-      (when-let ((id (teams4e--chat-id chat)))
-        (unless (gethash id seen)
-          (puthash id t seen)
-          (push (cons (concat "Chat: " (teams4e--chat-directory-choice chat))
-                      (cons 'chat chat)) pairs))))
-    (setq pairs (nreverse pairs))
-    (let* ((choice (string-trim (completing-read
-                                 "Forward to (name, chat, or search): "
-                                 (append (list new-chat) (mapcar #'car pairs)
-                                         (list search older email))
-                                 nil nil)))
-           (target (cdr (assoc choice pairs))))
-      (cond
-       ((eq (car target) 'chat) (funcall callback (cdr target)))
-       ((eq (car target) 'person) (teams4e--forward-person-target (cdr target) callback))
-       ((equal choice new-chat)
-        (teams4e--choose-new-chat-people
-         users
-         (lambda (people)
-           (teams4e--create-chat-for-people people callback))))
-       ((equal choice older)
-        (teams4e--require-online)
-        (let ((query (string-trim (read-string "Find chat by name or participant: "))))
-          (when (string-empty-p query) (user-error "Enter a chat or participant name"))
-          (teams4e--run-json
-           (list "teams" "chat" "find" "--query" query)
-           (lambda (payload)
-             (when (teams4e--get payload 'memberErrors)
-               (when (> (teams4e--get payload 'memberErrors) 0)
-                 (message "Some chat memberships were unavailable; results may be incomplete")))
-             (unless (teams4e--get payload 'chats) (user-error "No matching chats"))
-             (teams4e--choose-forward-target (teams4e--get payload 'chats) nil callback)))))
-       ((equal choice email)
-        (let ((address (string-trim (read-string "Recipient email: "))))
-          (unless (string-match-p "\\`[^ ,;@]+@[^ ,;@]+\\'" address)
-            (user-error "Enter one recipient email"))
-          (teams4e--forward-person-target `((mail . ,address)) callback)))
-       (t
-        (let ((query (if (equal choice search)
-                         (string-trim (read-string "Search people by name or email: ")) choice)))
-          (when (string-empty-p query) (user-error "Enter a name or email"))
-          (teams4e--search-user query
-                                (lambda (person) (teams4e--forward-person-target person callback)))))))))
-
-(defun teams4e--select-forward-target (callback)
-  "Select any existing chat/person or create a new group for CALLBACK."
+(defun teams4e--select-forward-target (callback &optional people-only)
+  "Select people or one existing chat for CALLBACK.
+With PEOPLE-ONLY, omit existing chats from the picker."
   (let* ((origin (current-buffer))
          (deliver (lambda (target)
                     (when (buffer-live-p origin)
-                      (with-current-buffer origin (funcall callback target))))))
-    (teams4e--ensure-chat-directory
-     (lambda (chats)
-       (teams4e--run-json
-        '("teams" "cache" "recipient" "list")
-        (lambda (payload)
-          (when (buffer-live-p origin)
-            (with-current-buffer origin
-              (teams4e--choose-forward-target
-               (append chats (teams4e--get payload 'chats))
-               (append
-                (teams4e--get payload 'users)
-                (delq nil
-                      (mapcar
-                       (lambda (msg) (teams4e--dig msg 'from 'user))
-                       (if (derived-mode-p 'teams4e-channel-thread-mode)
-                           teams4e-channel--messages teams4e--messages))))
-               deliver))))
-        (lambda (_status _detail)
-          ;; Older/custom adapters need not implement the optional cache command.
-          (when (buffer-live-p origin)
-            (with-current-buffer origin
-              (teams4e--choose-forward-target chats nil deliver)))))))))
+                      (with-current-buffer origin (funcall callback target)))))
+         (picked (lambda (people)
+                   (when (buffer-live-p origin)
+                     (if (cdr people)
+                         (teams4e--create-chat-for-people people deliver)
+                       (teams4e--forward-person-target (car people) deliver))))))
+    (if people-only
+        (teams4e--pick-chat-people picked)
+      (teams4e--pick-chat-people picked deliver))))
 
 (dolist (map (list teams4e-chat-mode-map teams4e-channel-thread-mode-map))
   (define-key map (kbd "f") #'teams4e-forward-message))
@@ -3564,18 +3484,19 @@ CHAT-ID records a reusable one-to-one conversation when known."
           (jobTitle . ,(teams4e--get value 'jobTitle))
           (chatId . ,(or chat-id (teams4e--get value 'chatId))))))))
 
-(defun teams4e--same-recipient-person-p (left right)
-  "Return non-nil when LEFT and RIGHT identify the same Teams person."
-  (let ((left-id (teams4e--get left 'id))
-        (right-id (teams4e--get right 'id))
-        (left-mail (or (teams4e--get left 'mail)
-                       (teams4e--get left 'userPrincipalName)))
-        (right-mail (or (teams4e--get right 'mail)
-                        (teams4e--get right 'userPrincipalName))))
-    (or (and (stringp left-id) (stringp right-id)
-             (string-equal (downcase left-id) (downcase right-id)))
-        (and (stringp left-mail) (stringp right-mail)
-             (string-equal (downcase left-mail) (downcase right-mail))))))
+(defun teams4e--recipient-identifiers (person)
+  "Return the usable IDs, emails and login names for PERSON."
+  (delq nil (list (teams4e--get person 'id)
+                  (teams4e--get person 'mail)
+                  (teams4e--get person 'userPrincipalName))))
+
+(defun teams4e--recipient-matches-p (person identifiers)
+  "Match PERSON against IDENTIFIERS without comparing display names."
+  (and identifiers
+       (or (when-let ((id (teams4e--get person 'id))) (assoc-string id identifiers t))
+           (when-let ((mail (teams4e--get person 'mail))) (assoc-string mail identifiers t))
+           (when-let ((upn (teams4e--get person 'userPrincipalName)))
+             (assoc-string upn identifiers t)))))
 
 (defun teams4e--merge-recipient-users (&rest groups)
   "Merge recipient GROUPS without creating another persistent directory."
@@ -3608,7 +3529,7 @@ CHAT-ID records a reusable one-to-one conversation when known."
 Loaded chat members and message senders make `teams4e-new-chat' useful before
 the on-disk recipient cache replies.  The SQLite cache remains authoritative
 across sessions; this function creates no second address book."
-  (let ((chats (append teams4e--chat-directory teams4e--chats))
+  (let ((chats (teams4e--recipient-chats))
         (direct-ids (make-hash-table :test #'equal))
         people)
     (dolist (chat chats)
@@ -3633,7 +3554,9 @@ across sessions; this function creates no second address book."
                         member t (and (gethash chat-id direct-ids) chat-id))))
              (push person people)))))
      teams4e--member-cache)
-    (when-let ((reader (get-buffer teams4e--read-buffer-name)))
+    (dolist (reader (delq nil (delete-dups
+                               (list (current-buffer)
+                                     (get-buffer teams4e--read-buffer-name)))))
       (with-current-buffer reader
         (let ((direct (and (equal (teams4e--get teams4e--chat 'chatType) "oneOnOne")
                            (teams4e--chat-id teams4e--chat))))
@@ -3645,26 +3568,37 @@ across sessions; this function creates no second address book."
               (push person people))))))
     (teams4e--merge-recipient-users people)))
 
+(defun teams4e--recipient-self-p (person)
+  "Return non-nil if PERSON identifies the signed-in user."
+  (teams4e--recipient-matches-p person
+                                (delq nil (list teams4e--connected-user-id
+                                                teams4e--connected-as))))
+
+(defun teams4e--recipient-label (person)
+  "Return an identifiable label for PERSON without repeating addresses."
+  (let ((mail (or (teams4e--get person 'mail)
+                  (teams4e--get person 'userPrincipalName)))
+        (name (teams4e--get person 'displayName))
+        (id (teams4e--get person 'id)))
+    (cond
+     (mail (if (and name (not (equal name mail))) (teams4e--user-choice person) mail))
+     ((and name (not (equal name id))) (format "%s  [%s]" name id))
+     (t id))))
+
 (defun teams4e--new-chat-person-pairs (users)
   "Return unique completion pairs for cached directory USERS."
   (let ((seen (make-hash-table :test #'equal)) pairs)
     (dolist (person users (nreverse pairs))
       (when-let ((id (teams4e--new-chat-person-identifier person)))
         (let ((key (downcase id)))
-          (unless (or (equal id teams4e--connected-user-id)
-                      (and (stringp teams4e--connected-as)
-                           (string-equal key (downcase teams4e--connected-as)))
-                      (gethash key seen))
+          (unless (or (teams4e--recipient-self-p person) (gethash key seen))
             (puthash key t seen)
-            (push (cons (format "%s  [%s]"
-                                (teams4e--user-choice person) id)
-                        person)
-                  pairs)))))))
+            (push (cons (teams4e--recipient-label person) person) pairs)))))))
 
 (defun teams4e--new-chat-email-p (value)
   "Return non-nil when VALUE is one exact email or UPN."
   (and (stringp value)
-       (string-match-p "\\`[^ ,;@]+@[^ ,;@]+\\'" value)))
+       (string-match-p "\\`[^[:space:],;@]+@[^[:space:],;@]+\\'" value)))
 
 (defun teams4e--resolve-new-chat-entries
     (entries pairs callback &optional resolved)
@@ -3727,13 +3661,13 @@ search the tenant directory and ask the user to disambiguate only when needed."
         (push canonical teams4e--chat-directory)))
     canonical))
 
-(defun teams4e--separate-dms-p (people)
-  "Ask how to deliver to multiple PEOPLE before making any server change."
-  (and (cdr people)
-       (not (eq ?g (read-char-choice
-                    (format "%d people: [RET/d] separate private DMs, [g] one shared group: "
-                            (length people))
-                    '(?\r ?d ?g))))))
+(defun teams4e--recipient-chats ()
+  "Return chats known locally for the current account, newest inbox first."
+  (append teams4e--chats
+          (when (or (not teams4e--chat-directory-account)
+                    (equal teams4e--chat-directory-account
+                           (teams4e--chat-directory-account-key)))
+            teams4e--chat-directory)))
 
 (defun teams4e--resolve-direct-chats (people callback &optional resolved)
   "Resolve each of PEOPLE to a verified one-to-one chat before composing.
@@ -3757,13 +3691,20 @@ RESOLVED holds distinct chats in reverse selection order."
     (funcall callback (teams4e--direct-target (nreverse resolved)))))
 
 (defun teams4e--create-chat-for-people (people callback)
-  "Pass a private delivery target or an explicitly shared chat to CALLBACK."
+  "Pass a private target or an explicitly shared chat to CALLBACK.
+Return :edit instead if the user wants to revise PEOPLE first."
   (unless people (user-error "Choose at least one Teams participant"))
-  (if (teams4e--separate-dms-p people)
-      (progn
-        (message "Opening separate private chats...")
-        (teams4e--resolve-direct-chats people callback))
-    (teams4e--create-single-chat people callback)))
+  (pcase (and (cdr people)
+              (read-char-choice
+               (format "%d people: %s\n[RET/d] separate DMs  [g] shared group  [e] edit: "
+                       (length people)
+                       (mapconcat #'teams4e--recipient-label people ", "))
+               '(?\r ?d ?g ?e)))
+    (?e :edit)
+    ((or ?d ?\r)
+     (message "Opening separate private chats...")
+     (teams4e--resolve-direct-chats people callback))
+    (_ (teams4e--create-single-chat people callback))))
 
 (defun teams4e--create-single-chat (people callback)
   "Create one chat for PEOPLE and pass it to CALLBACK."
@@ -3784,131 +3725,274 @@ RESOLVED holds distinct chats in reverse selection order."
        (let ((canonical (teams4e--remember-created-chat chat people)))
          (funcall callback canonical))))))
 
-(defun teams4e--create-new-chat-for-people (people)
-  "Create or reuse a chat for PEOPLE and open an unsent composer."
+(defun teams4e--new-chat-draft (people)
+  "Open an unsent composer for PEOPLE or return :edit to revise them."
   (teams4e--create-chat-for-people
    people
    (lambda (chat)
      (teams4e--open-compose chat)
      (message "New Teams draft opened; nothing has been sent"))))
 
-(defun teams4e--choose-new-chat-people (users &optional callback refresh)
-  "Choose people one at a time from fuzzy completion and call CALLBACK.
+(defun teams4e--create-new-chat-for-people (people)
+  "Review PEOPLE from an explicit list, opening the picker only to edit."
+  (when (eq (teams4e--new-chat-draft people) :edit)
+    (teams4e--pick-chat-people nil nil people)))
 
-USERS appear immediately.  Optional REFRESH receives a callback and may merge
-more cached people while completion is active.  Free text searches Graph, and
-an exact email/UPN remains available as a fallback.  CALLBACK defaults to
-creating a new unsent draft."
-  (let ((available (teams4e--merge-recipient-users users))
-        selected)
+(defun teams4e--recipient-names (people)
+  "Return a compact summary of PEOPLE in selection order."
+  (truncate-string-to-width
+   (mapconcat (lambda (person)
+                (or (teams4e--get person 'displayName)
+                    (teams4e--new-chat-person-identifier person)))
+              people ", ")
+   (max 20 (min 64 (- (window-width) 32))) nil nil "..."))
+
+(defun teams4e--recipient-chat-pairs (chats)
+  "Return distinct existing CHATS for forwarding."
+  (let ((seen (make-hash-table :test #'equal)) pairs)
+    (dolist (chat chats (nreverse pairs))
+      (when-let ((id (teams4e--chat-id chat)))
+        (unless (gethash id seen)
+          (puthash id t seen)
+          (push (cons (concat "Chat: " (teams4e--chat-directory-choice chat)) chat)
+                pairs))))))
+
+(defun teams4e--refresh-recipient-completion (table)
+  "Refresh only the active recipient TABLE after a late cache result."
+  (when-let ((window (active-minibuffer-window)))
+    (with-selected-window window
+      (when (eq minibuffer-completion-table table)
+        (when (fboundp 'completion--flush-all-sorted-completions)
+          (completion--flush-all-sorted-completions))
+        ;; Vertico otherwise caches candidates until the next keystroke.
+        (when (and (local-variable-p 'vertico--input)
+                   (fboundp 'vertico--exhibit))
+          (set 'vertico--input nil)
+          (vertico--exhibit))))))
+
+(defun teams4e--read-recipient (prompt table done)
+  "Read a recipient from TABLE.  Empty input defaults to DONE.
+With a selection, Backspace on empty input undoes the last addition."
+  (catch 'teams4e-recipient-undo
+    (minibuffer-with-setup-hook
+        (lambda ()
+          (when done
+            (let ((map (make-sparse-keymap)))
+              (dolist (key '("DEL" "<backspace>"))
+                (let ((delete (key-binding (kbd key))))
+                  (define-key map (kbd key)
+                              (lambda ()
+                                (interactive)
+                                (if (string-empty-p (minibuffer-contents-no-properties))
+                                    (throw 'teams4e-recipient-undo :undo)
+                                  (call-interactively
+                                   (or delete #'delete-backward-char)))))))
+              (use-local-map (make-composed-keymap map (current-local-map))))))
+      (string-trim (completing-read prompt table nil nil nil t done)))))
+
+(defun teams4e--recipient-lookup (query chat-p callback)
+  "Look up QUERY on the server, then pass a choice or nil to CALLBACK.
+CHAT-P searches older chats instead of people.  Cancelling this subprompt
+or finding no matches returns to the current selection."
+  (teams4e--require-online)
+  (let* ((origin (current-buffer))
+         (account (teams4e--chat-directory-account-key))
+         (resume
+          (lambda (pairs)
+            (when (and (buffer-live-p origin)
+                       (equal account (teams4e--chat-directory-account-key)))
+              (with-current-buffer origin
+                (funcall callback
+                         (when pairs
+                           (condition-case nil
+                               (cdr (assoc (completing-read
+                                            (if chat-p "Teams chat: " "Teams user: ")
+                                            pairs nil t)
+                                           pairs))
+                             (quit nil)))))))))
+    (message "Searching Teams for %s..." query)
+    (teams4e--run-json
+     (list "teams" (if chat-p "chat" "user") (if chat-p "find" "search")
+           "--query" query)
+     (lambda (payload)
+       (let ((pairs (if chat-p
+                        (teams4e--recipient-chat-pairs (teams4e--get payload 'chats))
+                      (teams4e--new-chat-person-pairs (teams4e--payload-list payload)))))
+         (cond
+          ((not pairs) (message "No Teams matches for %s" query))
+          ((and chat-p (> (or (teams4e--get payload 'memberErrors) 0) 0))
+           (message "Some chat memberships were unavailable; results may be incomplete")))
+         (funcall resume pairs)))
+     (lambda (_status detail)
+       (message "Teams search failed: %s" detail)
+       (funcall resume nil)))))
+
+(defun teams4e--recipient-query (action)
+  "Read a directory query, returning nil to resume recipient selection."
+  (condition-case nil
+      (let ((query (string-trim
+                    (read-string (pcase action
+                                   (:older "Chat or participant: ")
+                                   (:email "Recipient email: ")
+                                   (_ "Search people by name or email: "))))))
+        (unless (string-empty-p query) query))
+    (quit nil)))
+
+(defun teams4e--recipient-table (rows done removals)
+  "Complete ROWS, pinning DONE and REMOVALS above directory candidates.
+Keep DONE out of name searches, including Orderless queries which call
+the table with an empty prefix even while the user is typing."
+  (lambda (input pred action)
+    (if (eq action 'metadata)
+        '(metadata (category . teams4e-recipient)
+                   (display-sort-function . identity)
+                   (cycle-sort-function . identity))
+      (let* ((query (if (minibufferp) (minibuffer-contents-no-properties) input))
+             (labels (funcall rows))
+             (items (cond
+                     ((not done) labels)
+                     ((or (string-empty-p query) (eq action 'lambda))
+                      (append (cons done removals) labels))
+                     ((string-prefix-p "rem" query t) (append removals labels))
+                     (t labels))))
+        (complete-with-action action items input pred)))))
+
+(defun teams4e--choose-new-chat-people (users &optional callback refresh initial on-chat)
+  "Edit a list of USERS, starting with INITIAL, and deliver it to CALLBACK.
+REFRESH is passed a function to merge cached users and chats.  When ON-CHAT
+is supplied, an existing chat can be chosen instead of a list of people."
+  (let ((available (teams4e--merge-recipient-users initial users))
+        (chats (and on-chat (teams4e--recipient-chats)))
+        (selected (copy-sequence initial))
+        (actions '(("Search company directory..." . :search)
+                   ("Enter recipient email..." . :email)))
+        indexed people-pairs chat-pairs labels active-table)
     (cl-labels
-        ((accept-refresh
-          (incoming)
-          (setq available
-                (teams4e--merge-recipient-users available incoming)))
-         (selected-p
-          (person)
-          (seq-some (lambda (candidate)
-                      (teams4e--same-recipient-person-p candidate person))
-                    selected))
-         (candidate-pairs
-          ()
-          (seq-remove (lambda (pair) (selected-p (cdr pair)))
-                      (teams4e--new-chat-person-pairs available)))
-         (selected-label
-          ()
-          (mapconcat (lambda (person)
-                       (or (teams4e--get person 'displayName)
-                           (teams4e--new-chat-person-identifier person)))
-                     (nreverse (copy-sequence selected)) ", "))
-         (add-person
-          (person)
-          (setq available
-                (teams4e--merge-recipient-users available (list person)))
-          (unless (selected-p person) (push person selected))
-          (prompt))
-         (remove-person
-          ()
-          (let* ((pairs (teams4e--new-chat-person-pairs selected))
-                 (choice (completing-read "Remove participant: " pairs nil t)))
-            (setq selected (delq (cdr (assoc choice pairs)) selected))
-            (prompt)))
-         (search-person
-          (query)
-          (setq query (string-trim query))
-          (cond
-           ((string-empty-p query) (prompt))
-           ((teams4e--new-chat-email-p query)
-            (add-person `((displayName . ,query) (mail . ,query))))
-           (t (teams4e--search-user query #'add-person))))
-         (prompt
-          ()
-          (let* ((count (length selected))
-                 (done (format "Done - create chat (%d selected)" count))
-                 (search "Search company directory...")
-                 (remove "Remove a selected participant...")
-                 indexed-available pairs labels
-                 (collection
-                  (completion-table-dynamic
-                   (lambda (_input)
-                     (unless (and labels (eq available indexed-available))
-                       (setq indexed-available available
-                             pairs (candidate-pairs)
-                             labels (append (mapcar #'car pairs)
-                                            (when selected (list done remove))
-                                            (list search))))
-                     labels)))
-                 (choice
-                  (string-trim
-                   (completing-read
-                    (if selected
-                        (format "Add participant [%s]: " (selected-label))
-                      "Add participant: ")
-                    collection nil nil)))
-                 (person (cdr (assoc choice (if (eq available indexed-available)
-                                                pairs (candidate-pairs))))))
-            (cond
-             ((and selected (equal choice done))
-              (funcall (or callback #'teams4e--create-new-chat-for-people)
-                       (nreverse selected)))
-             ((and selected (equal choice remove)) (remove-person))
-             ((equal choice search)
-              (search-person (read-string "Search people by name: ")))
-             (person (add-person person))
-             ((string-empty-p choice)
-              (if selected
-                  (funcall (or callback #'teams4e--create-new-chat-for-people)
-                           (nreverse selected))
-                (user-error "Choose at least one Teams participant")))
-             (t (search-person choice))))))
-      (when refresh (funcall refresh #'accept-refresh))
+        ((add (person)
+           (unless (or (teams4e--recipient-self-p person)
+                       (teams4e--recipient-matches-p
+                        person (cl-mapcan #'teams4e--recipient-identifiers selected)))
+             (setq selected (append selected (list person)))))
+         (refresh-cache (incoming &optional cached-chats)
+           (setq available (teams4e--merge-recipient-users available incoming)
+                 chats (and on-chat (append chats cached-chats))
+                 indexed nil labels nil)
+           (when active-table (teams4e--refresh-recipient-completion active-table)))
+         (read-choice ()
+           (let* ((done (and selected (format "Done (%d selected)" (length selected))))
+                  (removals (mapcar (lambda (person)
+                                      (cons (concat "Remove: " (teams4e--recipient-label person))
+                                            person))
+                                    selected))
+                  (with-chats (and on-chat (not selected)))
+                  (commands (if with-chats
+                                (cons '("Find older chat on server..." . :older) actions)
+                              actions))
+                  (prompt (cond (selected (format "To [%s] (RET done, DEL undo): "
+                                                  (teams4e--recipient-names selected)))
+                                (on-chat "Forward to person or chat: ")
+                                (t "Add participant: ")))
+                  (selected-ids (cl-mapcan #'teams4e--recipient-identifiers selected))
+                  (rows
+                   (lambda ()
+                     ;; Reindex only when the cache changes, not on every key.
+                     (unless indexed
+                       (setq people-pairs (teams4e--new-chat-person-pairs available)
+                             chat-pairs (teams4e--recipient-chat-pairs chats)
+                             indexed t))
+                     (or labels
+                         (setq labels
+                               (append (cl-loop for (name . person) in people-pairs
+                                                unless (teams4e--recipient-matches-p person selected-ids)
+                                                collect name)
+                                       (when with-chats (mapcar #'car chat-pairs))
+                                       (mapcar #'car commands))))))
+                  (choice (unwind-protect
+                              (progn
+                                (setq labels nil
+                                      active-table (teams4e--recipient-table
+                                                    rows done (mapcar #'car removals)))
+                                (teams4e--read-recipient prompt active-table done))
+                            (setq active-table nil))))
+             (cond
+              ((eq choice :undo) (setq selected (butlast selected)) nil)
+              ((and done (or (equal choice done) (string-empty-p choice))) :done)
+              ((assoc choice removals)
+               (setq selected (delq (cdr (assoc choice removals)) selected)) nil)
+              ((assoc choice people-pairs) (add (cdr (assoc choice people-pairs))) nil)
+              ((and with-chats (assoc choice chat-pairs))
+               (cons :chat (cdr (assoc choice chat-pairs))))
+              ((string-empty-p choice) (user-error "Choose at least one Teams participant"))
+              (t
+               (let* ((action (cdr (assoc choice commands)))
+                      (query (if action (teams4e--recipient-query action) choice)))
+                 (cond
+                  ((not query) nil)
+                  ((eq action :older) (cons :older query))
+                  ((teams4e--new-chat-email-p query)
+                   (let ((addresses (list query)))
+                     (add (or (seq-find (lambda (p) (teams4e--recipient-matches-p p addresses))
+                                        available)
+                              `((displayName . ,query) (mail . ,query)))))
+                   nil)
+                  ((eq action :email) (message "Enter one email or UPN") nil)
+                  (t (cons :search query))))))))
+         (prompt ()
+           (let (result)
+             ;; Review before leaving this picker: editing keeps the same
+             ;; directory, search results, and single-person forwarding path.
+             (while (not result)
+               (setq result (read-choice))
+               (when (and (eq result :done)
+                          (eq :edit (funcall (or callback #'teams4e--new-chat-draft)
+                                             selected)))
+                 (setq result nil)))
+             (pcase result
+               (:done nil)
+               (`(:chat . ,chat) (funcall on-chat chat))
+               (_ (let ((chat-p (eq (car result) :older)))
+                    (teams4e--recipient-lookup
+                     (cdr result) chat-p
+                     (lambda (item)
+                       (if (and item chat-p)
+                           (funcall on-chat item)
+                         (when item
+                           (refresh-cache (list item))
+                           (add item))
+                         (prompt))))))))))
+      (when refresh (funcall refresh #'refresh-cache))
       (prompt))))
 
 ;;;###autoload
 (defun teams4e-new-chat ()
   "Compose separate direct messages or create a shared group chat.
 
-Known participants appear immediately, then the existing private cache joins
-in the background.  Select people one at a time and choose Done; free names
-search the tenant directory, while exact email/UPN remains a fallback.  The
-command creates or reuses the chat and opens a blank draft without sending."
+Select a person, then press RET on Done or type another name.  Choose a
+Remove row to drop a person, or press DEL on empty input to undo the last
+addition.  For multiple people choose private DMs, a shared group, or
+edit the selection.  The resulting draft is not sent automatically."
   (interactive)
   (teams4e--pick-chat-people nil))
 
-(defun teams4e--pick-chat-people (callback)
-  "Start cached multi-person completion, delivering the selection to CALLBACK."
-  (teams4e--require-online)
-  (let ((origin (current-buffer)))
+(defun teams4e--pick-chat-people (callback &optional on-chat initial)
+  "Pick people for CALLBACK or an existing chat for ON-CHAT.
+INITIAL contains people to review before committing a delivery choice."
+  (unless on-chat (teams4e--require-online))
+  (let ((origin (current-buffer))
+        (account (teams4e--chat-directory-account-key)))
     (teams4e--choose-new-chat-people
      (teams4e--known-recipient-users) callback
      (lambda (accept)
        (teams4e--run-json
         '("teams" "cache" "recipient" "list")
         (lambda (payload)
-          (when (buffer-live-p origin)
+          (when (and (buffer-live-p origin)
+                     (equal account (teams4e--chat-directory-account-key)))
             (with-current-buffer origin
-              (funcall accept (teams4e--get payload 'users)))))
-        (lambda (_status _detail) nil))))))
+              (funcall accept (teams4e--get payload 'users)
+                       (teams4e--get payload 'chats)))))
+        (lambda (_status _detail) nil)))
+     initial on-chat)))
 
 (defun teams4e-create-chat (participants topic)
   "Create a chat with comma-separated PARTICIPANTS and optional TOPIC.
