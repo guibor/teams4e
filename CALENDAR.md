@@ -43,14 +43,33 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `c` | Choose a calendar returned by Microsoft Graph |
 | `+` | Draft a timed invitation, compare calendars, or save an appointment |
 | `a` | Invitation action menu: `a` accept, `t` tentative, `d` decline, `f` Follow in Outlook, `r` change time |
+| `a x` | Cancel a meeting you organized and notify attendees, after confirmation |
 | `f`, `a f` | Open the invitation in Outlook; click Follow there |
 | `r`, `A` | Availability workspace: propose a time, or reschedule your own event |
 | `T` | Open the invite's Teams chat directly, without scanning recents |
 | `v` | Join an online meeting |
-| `o` | Open the event in Outlook, or the calendar when no event is selected |
+| `o` / `O` | Open Outlook desktop / Outlook on the web |
 | `C` | Org capture: title, link, time, location, and event ID |
 | `g` | Refresh the displayed range |
 | `q` | Quit the current pane |
+
+### Opening And Cancelling
+
+In the agenda, invitation reader and availability picker, `o` opens Outlook
+on macOS. When Outlook supports Mac automation, teams4e tries to open a
+single existing event matching the subject and both timestamps. If access
+is unavailable or there is no unique match, use `O` for the event's web link.
+No invitation is imported. Customize `teams4e-calendar-outlook-app-function`
+to provide another desktop handler. It receives the selected Graph event or
+nil. Follow remains a manual web action.
+
+On an invitation you sent, use `a x` (`teams4e-calendar-cancel-meeting`) in
+the agenda or reader. Enter an optional note, then check the title and time
+before confirming. The backend checks ownership again and requests
+[cancellation through Graph](https://learn.microsoft.com/en-us/graph/api/event-cancel?view=graph-rest-1.0)
+for that occurrence only. An empty note still notifies attendees. If the
+outcome is uncertain, check Outlook before retrying. Plain `x` still only
+toggles visibility of declined and cancelled events.
 
 ### Overview And Actions
 

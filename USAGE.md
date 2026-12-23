@@ -16,7 +16,7 @@ turn the reader into a separate mini-application.
 | `r` or `i` | Queue mark-read |
 | `R` | Reply |
 | `c` or `C` | Compose a new message |
-| `o` / `O` | Open in browser / native Teams app |
+| `o` / `O` | Open in the native Teams app / browser |
 | `b` | Choose a bookmark |
 | `F`, `U`, or `M-F` | Toggle unread-only on top of the current view |
 | `b u` | Enable unread-only on the current view |

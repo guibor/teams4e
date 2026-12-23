@@ -1917,8 +1917,8 @@ COMPLETED holds inverse actions already confirmed by the server."
     (define-key map (kbd "E") #'teams4e-channel-export-thread)
     (define-key map (kbd "Y")
                 #'teams4e-channel-copy-thread-markdown)
-    (define-key map (kbd "o") #'teams4e-open-current-in-browser)
-    (define-key map (kbd "O") #'teams4e-open-current-in-app)
+    (define-key map (kbd "o") #'teams4e-open-current-in-app)
+    (define-key map (kbd "O") #'teams4e-open-current-in-browser)
     (define-key map (kbd "/") #'teams4e-search)
     (define-key map (kbd "?") #'teams4e-dispatch)
     (define-key map (kbd "q") #'teams4e-quit)
@@ -2056,8 +2056,8 @@ COMPLETED holds inverse actions already confirmed by the server."
     (define-key map (kbd "E") #'teams4e-channel-export-thread)
     (define-key map (kbd "Y")
                 #'teams4e-channel-copy-thread-markdown)
-    (define-key map (kbd "o") #'teams4e-open-current-in-browser)
-    (define-key map (kbd "O") #'teams4e-open-current-in-app)
+    (define-key map (kbd "o") #'teams4e-open-current-in-app)
+    (define-key map (kbd "O") #'teams4e-open-current-in-browser)
     (define-key map (kbd "/") #'teams4e-search)
     (define-key map (kbd "?") #'teams4e-dispatch)
     (define-key map (kbd "u") #'teams4e-undo-action)
@@ -4840,8 +4840,8 @@ Use the full labels in display order, regardless of marks or scroll position."
     (define-key map (kbd "e") #'teams4e-export-current-thread)
     (define-key map (kbd "y") #'teams4e-copy-current-thread-markdown)
     (define-key map (kbd "g") #'teams4e-analyze-current-thread)
-    (define-key map (kbd "o") #'teams4e-open-current-in-browser)
-    (define-key map (kbd "O") #'teams4e-open-current-in-app)
+    (define-key map (kbd "o") #'teams4e-open-current-in-app)
+    (define-key map (kbd "O") #'teams4e-open-current-in-browser)
     (define-key map (kbd "?") #'teams4e-headers-action)
     (define-key map (kbd "x") #'teams4e-headers-action)
     map)
@@ -4945,8 +4945,8 @@ shared by the terminal Teams client."
          ("C" . teams4e-send)
          ("r" . teams4e-mark-read-later)
          ("R" . teams4e-reply)
-         ("o" . teams4e-open-in-browser)
-         ("O" . teams4e-open-in-app)
+         ("o" . teams4e-open-in-app)
+         ("O" . teams4e-open-in-browser)
          ("*" . teams4e-toggle-favorite)
          ("M-u" . teams4e-mark-unread)
          ("I" . teams4e-mark-read-later)
@@ -5036,8 +5036,8 @@ shared by the terminal Teams client."
          ("M-y" . teams4e-copy-message)
          ("M-w" . kill-ring-save)
          ("M-h" . teams4e-mark-message)
-         ("o" . teams4e-open-in-browser)
-         ("O" . teams4e-open-in-app)
+         ("o" . teams4e-open-in-app)
+         ("O" . teams4e-open-in-browser)
          ("M-F" . teams4e-chat-toggle-unread-filter)
          ("h" . teams4e-chat-back-to-inbox)))
     (define-key teams4e-chat-mode-map
@@ -5051,8 +5051,8 @@ shared by the terminal Teams client."
          '(("q" . teams4e-quit)
            ("E" . teams4e-channel-export-thread)
            ("Y" . teams4e-copy-current-thread-markdown)
-           ("o" . teams4e-open-current-in-browser)
-           ("O" . teams4e-open-current-in-app)))
+           ("o" . teams4e-open-current-in-app)
+           ("O" . teams4e-open-current-in-browser)))
   (define-key teams4e-channel-index-mode-map
               (kbd (car binding)) (cdr binding)))
 (define-key teams4e-channel-index-mode-map
@@ -5071,8 +5071,8 @@ shared by the terminal Teams client."
            ("C" . teams4e-channel-compose)
            ("S" . teams4e-toggle-message-order)
            ("Y" . teams4e-copy-current-thread-markdown)
-           ("o" . teams4e-open-current-in-browser)
-           ("O" . teams4e-open-current-in-app)))
+           ("o" . teams4e-open-current-in-app)
+           ("O" . teams4e-open-current-in-browser)))
   (define-key teams4e-channel-thread-mode-map
               (kbd (car binding)) (cdr binding)))
 (define-key teams4e-channel-thread-mode-map
@@ -5223,7 +5223,8 @@ shared by the terminal Teams client."
     "T" "select visible"
     "X" "bulk action"
     "Y" "copy Markdown"
-    "O" "Teams app"
+    "o" "Teams app"
+    "O" "Teams web"
     "/" "cache/server search"
     "x" "execute marks"
     "U" "unread only"
@@ -5252,8 +5253,8 @@ shared by the terminal Teams client."
     "g" "analyze with agent"
     "G" "discuss view with agent"
     "M" "find existing chat"
-    "o" "Teams web"
-    "O" "Teams app"
+    "o" "Teams app"
+    "O" "Teams web"
     "?" "choose action")
   (which-key-add-keymap-based-replacements
     teams4e-chat-mode-map

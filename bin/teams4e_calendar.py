@@ -1,8 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Pure validation shared by real and synthetic calendar creation."""
+"""Pure validation shared by real and synthetic calendar actions."""
 from datetime import datetime, timezone
 import re
 from uuid import UUID
+
+
+def check_cancellable_meeting(event, event_id):
+    """Only an organizer's individual invitation can be cancelled here."""
+    if (not event_id or event.get("id") != event_id
+            or event.get("isOrganizer") is not True or event.get("isCancelled")
+            or not event.get("attendees")
+            or event.get("type") not in {"singleInstance", "occurrence", "exception"}
+            or event.get("seriesMasterId") == event_id):
+        raise ValueError("Choose an active meeting you organized, not an entire series")
 
 
 def calendar_draft_payload(draft):

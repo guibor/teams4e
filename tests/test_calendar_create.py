@@ -27,6 +27,53 @@ def draft():
     }
 
 
+class CalendarCancelTests(unittest.TestCase):
+    event = {"id": "item/1", "isOrganizer": True, "type": "occurrence",
+             "seriesMasterId": "parent", "attendees": [{"type": "required"}]}
+
+    def test_cancels_exact_occurrence_and_never_retries(self):
+        with mock.patch.object(backend, "mock_enabled", return_value=False), \
+             mock.patch.object(backend, "ensure_graph_token", return_value="token"), \
+             mock.patch.object(backend, "graph_json", side_effect=[self.event, {}]) as api:
+            result, _ = backend.execute(["teams", "calendar", "event", "cancel",
+                                         "--eventId", "item/1", "--comment", "Postponed"])
+        self.assertEqual({"status": "accepted", "eventId": "item/1"}, result)
+        self.assertTrue(api.call_args_list[0].args[0].startswith("/me/events/item%2F1?"))
+        api.assert_called_with("/me/events/item%2F1/cancel", "token", method="POST",
+                               payload={"comment": "Postponed"}, retry=False)
+
+    def test_rechecks_organizer_and_target_before_writing(self):
+        for change in ({"id": "other"}, {"type": "seriesMaster"}, {"type": None},
+                       {"isCancelled": True}, {"attendees": []}, {"isOrganizer": False},
+                       {"seriesMasterId": "item/1"}):
+            with self.subTest(change=change), \
+                 mock.patch.object(backend, "get_calendar_event", return_value={**self.event, **change}), \
+                 mock.patch.object(backend, "graph_json") as post:
+                with self.assertRaises(backend.BackendError):
+                    backend.cancel_calendar_event("item/1", "", "token")
+                post.assert_not_called()
+
+    def test_transport_error_does_not_replay_cancellation(self):
+        with mock.patch.object(backend, "get_calendar_event", return_value=self.event), \
+             mock.patch.object(backend.urllib.request, "urlopen", side_effect=TimeoutError) as post:
+            with self.assertRaises(backend.BackendError):
+                backend.cancel_calendar_event("item/1", "", "token")
+            self.assertEqual(1, post.call_count)
+
+    def test_mock_cancel_persists_and_rejects_duplicate(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.dict("os.environ", {"TEAMS4E_MOCK_STATE": str(Path(directory) / "mock.json")}):
+            tenant = MockTenant()
+            event = tenant.execute(["teams", "calendar", "event", "create",
+                                    "--draft", json.dumps(draft())])["event"]
+            args = ["teams", "calendar", "event", "cancel", "--eventId", event["id"]]
+            self.assertEqual("accepted", tenant.execute(args)["status"])
+            reloaded = MockTenant()
+            self.assertTrue(reloaded._meeting_event(event["id"])["isCancelled"])
+            with self.assertRaises(ValueError):
+                reloaded.execute(args)
+
+
 class CalendarCreateTests(unittest.TestCase):
     def availability_args(self):
         return ["teams", "calendar", "availability",

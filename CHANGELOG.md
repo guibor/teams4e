@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Use `o` for the desktop app and `O` for the browser in Teams and Calendar.
+  The default Outlook desktop handler targets macOS.
+- Cancel a meeting you organized with `a x` in the agenda or reader. Confirm
+  before notifying attendees. Update both the Emacs package and Graph backend.
+
 - Replace the calendar property drawer with an invitation form, guest and
   directory selection, Org agenda editing and explicit review. Check
   availability before creating an event with `f`. Update both Emacs and

@@ -611,13 +611,16 @@ today\'s last slot. `.` or `G` chooses a date with Org\'s date reader,
 and `d/w/m` select day/week/month. `[/]` move between whole ranges.
 `RET` opens a reusable invite reader; `/` filters locally and `c` selects
 another calendar. Invitation actions (`a`), availability and rescheduling (`r` or `A`),
-Teams chat (`T`), Org capture (`C`), join (`v`), and Outlook (`o`) act
+Teams chat (`T`), Org capture (`C`), join (`v`), and Outlook (`o` app, `O` web) act
 on the selected event. All bindings, faces, and working-hour defaults are
 customizable. The time workspace proposes alternatives for invitations and moves
 one timed occurrence for events you organize, without changing the series.
 
 In either the agenda or invitation reader, `a a` accepts, `a t` responds
-tentatively, `a d` declines, and `a r` chooses a new time. For invitations with a
+tentatively, `a d` declines, and `a r` chooses a new time. For a meeting you
+organized, `a x` lets you add a note and confirm cancellation. Attendees are
+notified. Only the selected occurrence is affected, never an entire series.
+For invitations with a
 supported Outlook link, `a f` or **Respond → Follow** opens the invite in Outlook.
 Click **Follow** there to finish. Teams4e sends no RSVP. The action menu also
 offers Org capture, Teams chat, join, and Outlook when applicable. Accept with

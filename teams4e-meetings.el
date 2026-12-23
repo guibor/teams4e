@@ -1341,6 +1341,7 @@
     (define-key map (kbd "v") #'teams4e-meeting-respond)
     (define-key map (kbd "J") #'teams4e-meeting-join)
     (define-key map (kbd "o") #'teams4e-meeting-open-calendar)
+    (define-key map (kbd "O") #'teams4e-meeting-open-calendar-web)
     (define-key map (kbd "h") #'teams4e-availability-scroll-left)
     (define-key map (kbd "l") #'teams4e-availability-scroll-right)
     (define-key map (kbd "q") #'teams4e-availability-quit)
@@ -1459,22 +1460,34 @@ return to the previous Teams layout."
        (teams4e--report-error
         (teams4e--meeting-context-args chat) status detail)))))
 
+(declare-function teams4e-calendar-open-outlook "teams4e-calendar" (&optional event))
+(declare-function teams4e-calendar-open-outlook-web "teams4e-calendar" (&optional event))
+
 ;;;###autoload
-(defun teams4e-meeting-open-calendar (&optional chat)
-  "Open meeting CHAT's linked Outlook calendar event."
+(defun teams4e-meeting-open-calendar (&optional chat web)
+  "Open meeting CHAT's linked event in Outlook, or in the browser if WEB."
   (interactive)
+  (require 'teams4e-calendar)
   (setq chat (or chat (teams4e--meeting-current-chat)))
-  (if-let ((url (teams4e--get (teams4e--meeting-event chat) 'webLink)))
-      (teams4e--open-url-in-browser url)
-    (teams4e--fetch-meeting-context
-     chat
-     (lambda (_context)
-       (if-let ((url (teams4e--get (teams4e--meeting-event chat) 'webLink)))
-           (teams4e--open-url-in-browser url)
-         (message "This meeting has no linked calendar URL")))
-     (lambda (status detail)
-       (teams4e--report-error
-        (teams4e--meeting-context-args chat) status detail)))))
+  (let ((open-event (lambda ()
+                      (let ((event (teams4e--meeting-event chat)))
+                        (cond ((and web (teams4e--get event 'webLink))
+                               (teams4e-calendar-open-outlook-web event))
+                              ((and (not web) event)
+                               (teams4e-calendar-open-outlook event))
+                              (t (message "No linked calendar event available")))))))
+    (if (teams4e--get (teams4e--meeting-event chat) (if web 'webLink 'start))
+        (funcall open-event)
+      (teams4e--fetch-meeting-context
+       chat (lambda (_) (funcall open-event))
+       (lambda (status detail)
+         (teams4e--report-error
+          (teams4e--meeting-context-args chat) status detail))))))
+
+(defun teams4e-meeting-open-calendar-web (&optional chat)
+  "Open meeting CHAT's linked event in Outlook on the web."
+  (interactive)
+  (teams4e-meeting-open-calendar chat t))
 
 ;;;###autoload
 (defun teams4e-meeting-respond (&optional chat)
@@ -1575,6 +1588,7 @@ Accepting with an empty note sends no response to the organizer."
     (kbd "v") #'teams4e-meeting-respond
     (kbd "J") #'teams4e-meeting-join
     (kbd "o") #'teams4e-meeting-open-calendar
+    (kbd "O") #'teams4e-meeting-open-calendar-web
     (kbd "h") #'teams4e-availability-scroll-left
     (kbd "l") #'teams4e-availability-scroll-right
     (kbd "q") #'teams4e-availability-quit))

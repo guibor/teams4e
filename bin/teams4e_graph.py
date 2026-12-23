@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from teams4e_cache import TeamsCache
-from teams4e_calendar import calendar_attendees, calendar_draft_payload
+from teams4e_calendar import calendar_attendees, calendar_draft_payload, check_cancellable_meeting
 from teams4e_http import GraphReadTransport
 from teams4e_history import bounded_history
 from teams4e_mock import MockTenant, mock_enabled
@@ -536,6 +536,7 @@ def graph_json(
     method: str = "GET",
     payload: dict[str, Any] | None = None,
     request_headers: dict[str, str] | None = None,
+    retry: bool = True,
 ) -> dict[str, Any]:
   """Make one authenticated Graph request and decode its JSON response."""
   url = path_or_url if path_or_url.startswith("https://") else GRAPH_ROOT + path_or_url
@@ -551,7 +552,8 @@ def graph_json(
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     headers["Content-Type"] = "application/json"
   response_body = ""
-  for attempt in range(GRAPH_RETRY_ATTEMPTS):
+  attempts = GRAPH_RETRY_ATTEMPTS if retry else 1
+  for attempt in range(attempts):
     check_read_cancelled()
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     cost = len(payload["requests"]) if url == GRAPH_ROOT + "/$batch" and payload else 1
@@ -586,7 +588,7 @@ def graph_json(
         if 400 <= exception.code < 500 and exception.code != 408:
           raise Rejected() from exception
         raise BackendError("Scheduled send outcome unknown") from exception
-      if retryable and attempt + 1 < GRAPH_RETRY_ATTEMPTS:
+      if retryable and attempt + 1 < attempts:
         export_progress("throttle" if exception.code == 429 else "retry",
                         retryAfterSeconds=delay)
         if exception.code != 429:
@@ -607,11 +609,11 @@ def graph_json(
           f"Microsoft Graph HTTP {exception.code}: {detail}"
       ) from exception
     except (OSError, urllib.error.URLError) as exception:
-      if attempt + 1 < GRAPH_RETRY_ATTEMPTS:
+      if attempt + 1 < attempts:
         read_wait(float(2**attempt))
         continue
       raise BackendError(
-          f"Microsoft Graph request failed after {GRAPH_RETRY_ATTEMPTS} attempts: "
+          f"Microsoft Graph request failed after {attempts} attempts: "
           f"{exception}"
       ) from exception
 
@@ -1021,6 +1023,18 @@ def get_calendar_event(event_id: str, access_token: str) -> dict[str, Any]:
       access_token,
       request_headers={"Prefer": 'outlook.timezone="UTC"'},
   )
+
+
+def cancel_calendar_event(event_id: str, comment: str, access_token: str) -> dict[str, Any]:
+  """Recheck the selected event before notifying attendees. Never replay the POST."""
+  event = get_calendar_event(event_id, access_token)
+  try:
+    check_cancellable_meeting(event, event_id)
+  except ValueError as error:
+    raise BackendError(str(error)) from error
+  graph_json(f"/me/events/{quoted_id(event_id)}/cancel", access_token,
+             method="POST", payload={"comment": comment}, retry=False)
+  return {"status": "accepted", "eventId": event_id}
 
 
 def graph_batch_error(status: int, body: Any) -> str:
@@ -3904,6 +3918,11 @@ def execute(
       raise BackendError("Calendar draft is not valid JSON") from error
     result = create_calendar_event(
         draft, access_token, calendar_id=option(args, "--calendarId", required=False),
+    )
+  elif args[:4] == ["teams", "calendar", "event", "cancel"]:
+    result = cancel_calendar_event(
+        str(option(args, "--eventId")), str(option(args, "--comment", required=False) or ""),
+        access_token,
     )
   elif args[:4] == ["teams", "calendar", "event", "reschedule"]:
     result = reschedule_calendar_event(

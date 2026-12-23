@@ -94,8 +94,8 @@
     (kbd "r") #'teams4e-mark-read-later
     (kbd "R") #'teams4e-reply
     (kbd "s") #'teams4e-filter
-    (kbd "o") #'teams4e-open-in-browser
-    (kbd "O") #'teams4e-open-in-app
+    (kbd "o") #'teams4e-open-in-app
+    (kbd "O") #'teams4e-open-in-browser
     (kbd "*") #'teams4e-toggle-favorite
     (kbd "M-u") #'teams4e-mark-unread
     (kbd "I") #'teams4e-mark-read-later
@@ -177,8 +177,8 @@
     (kbd "M-y") #'teams4e-copy-message
     (kbd "M-w") #'kill-ring-save
     (kbd "M-h") #'teams4e-mark-message
-    (kbd "o") #'teams4e-open-in-browser
-    (kbd "O") #'teams4e-open-in-app
+    (kbd "o") #'teams4e-open-in-app
+    (kbd "O") #'teams4e-open-in-browser
     (kbd "j") #'teams4e-thread-next
     (kbd "k") #'teams4e-thread-previous
     (kbd "n") #'teams4e-chat-run-headers-command
@@ -207,8 +207,8 @@
     (kbd "E") #'teams4e-channel-export-thread
     (kbd "Y") #'teams4e-copy-current-thread-markdown
     (kbd "a") teams4e-action-map
-    (kbd "o") #'teams4e-open-current-in-browser
-    (kbd "O") #'teams4e-open-current-in-app
+    (kbd "o") #'teams4e-open-current-in-app
+    (kbd "O") #'teams4e-open-current-in-browser
     (kbd "/") #'teams4e-search
     (kbd "?") #'teams-dispatch
     (kbd "q") #'teams4e-quit)
@@ -232,8 +232,8 @@
     (kbd "M-a") #'teams4e-attachment-download
     (kbd "E") #'teams4e-channel-export-thread
     (kbd "Y") #'teams4e-copy-current-thread-markdown
-    (kbd "o") #'teams4e-open-current-in-browser
-    (kbd "O") #'teams4e-open-current-in-app
+    (kbd "o") #'teams4e-open-current-in-app
+    (kbd "O") #'teams4e-open-current-in-browser
     (kbd "/") #'teams4e-search
     (kbd "?") #'teams-dispatch
     (kbd "u") #'teams4e-undo-action

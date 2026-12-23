@@ -379,7 +379,9 @@ Elsewhere do nothing; days and their timelines are never folded."
       (insert "   ")
       (teams4e-calendar--action-button "Respond" #'teams4e-calendar-respond id))
     (insert "   ")
-    (teams4e-calendar--action-button "Outlook" #'teams4e-calendar-open-outlook id)
+    (teams4e-calendar--action-button "Outlook app" #'teams4e-calendar-open-outlook id)
+    (insert "   ")
+    (teams4e-calendar--action-button "Web" #'teams4e-calendar-open-outlook-web id)
     (insert "\n")
     (add-text-properties start (point)
                          (list 'teams4e-calendar-event id
@@ -1290,7 +1292,10 @@ Stay put at the boundary."
     (insert-text-button "Actions" 'follow-link t
                         'action (lambda (_) (teams4e-calendar-event-actions)))
     (insert "   ")
-    (dolist (link `(("Open in Outlook" . ,(teams4e--get event 'webLink))
+    (insert-text-button "Outlook app" 'follow-link t
+                        'action (lambda (_) (teams4e-calendar-open-outlook)))
+    (insert "   ")
+    (dolist (link `(("Outlook web" . ,(teams4e--get event 'webLink))
                     ("Join meeting" . ,(or (teams4e--dig event 'onlineMeeting 'joinUrl)
                                           (teams4e--get event 'onlineMeetingUrl)))))
       (when (cdr link)
@@ -1363,10 +1368,58 @@ Stay put at the boundary."
        (lambda (_status detail)
          (message "Calendar details unavailable: %s" (or detail "request failed")))))))
 
-(defun teams4e-calendar-open-outlook ()
-  "Open the selected event in Outlook, or the calendar if no event is selected."
+(defcustom teams4e-calendar-outlook-app-function #'teams4e-calendar--mac-outlook
+  "Function to open the desktop Outlook app.
+Called with the selected Graph event, or nil when no event is selected."
+  :type 'function
+  :group 'teams4e-calendar)
+
+(defconst teams4e-calendar--outlook-script
+  "function run(args) {
+  var app = Application('com.microsoft.Outlook');
+  app.activate();
+  var matches = app.calendarEvents.whose({subject: args[2]})().filter(function (ev) {
+    return ev.startTime().getTime() === Number(args[0]) &&
+           ev.endTime().getTime() === Number(args[1]) && ev.subject() === args[2];
+  });
+  if (matches.length !== 1) throw Error('No unique Outlook event');
+  app.open(matches[0]);
+}"
+  "Look up an existing Outlook item.  Event data is argv, never executable code.")
+
+(defun teams4e-calendar--mac-outlook (event)
+  "Open Outlook and try to display EVENT without importing a calendar file."
+  (unless (eq system-type 'darwin)
+    (user-error "Set teams4e-calendar-outlook-app-function for this OS, or use O for web"))
+  (let ((start (teams4e-calendar--time event 'start))
+        (end (teams4e-calendar--time event 'end))
+        (subject (teams4e--get event 'subject)))
+    (teams4e--open-with-command "com.microsoft.Outlook" '("/usr/bin/open" "-b") "Outlook app")
+    (cond
+     ((and start end (stringp subject) (not (string-empty-p subject)))
+      (make-process
+       :name "teams4e-outlook-event" :buffer nil :noquery t
+       :command (list "/usr/bin/osascript" "-l" "JavaScript" "-e"
+                      teams4e-calendar--outlook-script
+                      (format-time-string "%s%3N" start) (format-time-string "%s%3N" end)
+                      subject)
+       :sentinel
+       (lambda (proc _)
+         (when (and (memq (process-status proc) '(exit signal))
+                    (not (zerop (process-exit-status proc))))
+           (message "Could not select the event in Outlook. Use O for the web invitation")))))
+     (event (message "No exact Outlook lookup available. Use O for the web invitation")))))
+
+(defun teams4e-calendar-open-outlook (&optional event)
+  "Open EVENT or the selected invitation in the desktop Outlook app."
   (interactive)
-  (let ((event (ignore-errors (cadr (teams4e-calendar--context)))))
+  (funcall teams4e-calendar-outlook-app-function
+           (or event (ignore-errors (cadr (teams4e-calendar--context))))))
+
+(defun teams4e-calendar-open-outlook-web (&optional event)
+  "Open EVENT or the selected invitation in Outlook on the web."
+  (interactive)
+  (let ((event (or event (ignore-errors (cadr (teams4e-calendar--context))))))
     (teams4e--open-url-in-browser
      (or (teams4e--get event 'webLink) teams4e-calendar-outlook-url))))
 
@@ -1493,6 +1546,66 @@ Follow opens Outlook for manual completion and never sends an RSVP."
             (message "Calendar response saved: %s" response)))))
       (_ (user-error "Unknown calendar response")))))
 
+(defvar teams4e-calendar--cancelling (make-hash-table :test #'equal)
+  "Event IDs awaiting a cancellation response, shared by agenda and reader.")
+
+(defun teams4e-calendar--can-cancel-p (event)
+  "Whether EVENT is one active invitation we organized, never a series."
+  (let ((id (teams4e--get event 'id)))
+    (and (stringp id) (not (string-empty-p id))
+         (eq t (teams4e--get event 'isOrganizer))
+         (not (teams4e--get event 'isCancelled))
+         (teams4e--get event 'attendees)
+         (member (teams4e--get event 'type) '("singleInstance" "occurrence" "exception"))
+         (not (equal id (teams4e--get event 'seriesMasterId))))))
+
+(defun teams4e-calendar-cancel-meeting ()
+  "Confirm cancellation of one organized meeting and notify attendees."
+  (interactive)
+  (teams4e--require-online)
+  (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
+               (id (teams4e--get event 'id))
+               (generation (buffer-local-value 'teams4e-calendar--generation owner)))
+    (unless (teams4e-calendar--can-cancel-p event)
+      (user-error "Select an active meeting you organized, not a whole series"))
+    (when (gethash id teams4e-calendar--cancelling)
+      (user-error "Cancellation already in progress"))
+    (let* ((start (or (teams4e-calendar--time event 'start) (user-error "Missing start time")))
+           (label (format "%s (%s)" (teams4e-calendar--line (teams4e--get event 'subject))
+                          (format-time-string "%a %d %b %Y %H:%M %Z" start)))
+           (comment (read-string "Cancellation note to attendees (optional): ")))
+      (when (yes-or-no-p
+             (format "Cancel %s%s and notify all attendees? "
+                     label (if (equal (teams4e--get event 'type) "singleInstance")
+                               "" ", this occurrence only")))
+        (unless (and (buffer-live-p owner)
+                     (= generation (buffer-local-value 'teams4e-calendar--generation owner))
+                     (equal (list owner event) (teams4e-calendar--context))
+                     (not (gethash id teams4e-calendar--cancelling)))
+          (user-error "Calendar changed; check the meeting again"))
+        (puthash id t teams4e-calendar--cancelling)
+        (condition-case err
+            (teams4e--run-json
+             (list "teams" "calendar" "event" "cancel" "--eventId" id "--comment" comment)
+             (lambda (payload)
+               (remhash id teams4e-calendar--cancelling)
+               (if (not (and (equal (teams4e--get payload 'status) "accepted")
+                             (equal (teams4e--get payload 'eventId) id)))
+                   (message "Cancellation not confirmed. Check Outlook before retrying")
+                 (when (and (buffer-live-p owner)
+                            (= generation (buffer-local-value 'teams4e-calendar--generation owner)))
+                   (with-current-buffer owner
+                     (teams4e-calendar--replace-event `((id . ,id) (isCancelled . t)))
+                     (teams4e-calendar--render))
+                   (teams4e-calendar--refresh-reader owner))
+                 (message "Cancellation request accepted: %s" label)))
+             (lambda (_status detail)
+               (remhash id teams4e-calendar--cancelling)
+               (message "Cancellation not confirmed: %s. Check Outlook before retrying"
+                        (or detail "request failed"))))
+          (error (remhash id teams4e-calendar--cancelling)
+                 (signal (car err) (cdr err))))))))
+
 (defun teams4e-calendar-capture ()
   "Capture an event action and its metadata, not a copy of the calendar."
   (interactive)
@@ -1538,11 +1651,13 @@ Follow opens Outlook for manual completion and never sends an RSVP."
       (local-set-key (kbd "v") #'teams4e-calendar-respond)
       (local-set-key (kbd "J") #'teams4e-calendar-join)
       (local-set-key (kbd "o") #'teams4e-calendar-open-outlook)
+      (local-set-key (kbd "O") #'teams4e-calendar-open-outlook-web)
       (when (fboundp 'evil-local-set-key)
         (dolist (state '(normal motion))
           (evil-local-set-key state (kbd "v") #'teams4e-calendar-respond)
           (evil-local-set-key state (kbd "J") #'teams4e-calendar-join)
-          (evil-local-set-key state (kbd "o") #'teams4e-calendar-open-outlook))))
+          (evil-local-set-key state (kbd "o") #'teams4e-calendar-open-outlook)
+          (evil-local-set-key state (kbd "O") #'teams4e-calendar-open-outlook-web))))
     (pop-to-buffer buffer)
     (teams4e-availability--request)))
 
@@ -1664,6 +1779,7 @@ Follow opens Outlook for manual completion and never sends an RSVP."
                        ("TAB" . teams4e-calendar-toggle-section)
                        ("<tab>" . teams4e-calendar-toggle-section)
                        ("o" . teams4e-calendar-open-outlook)
+                       ("O" . teams4e-calendar-open-outlook-web)
                        ("f" . teams4e-calendar-follow-in-outlook)
                        ("v" . teams4e-calendar-join)
                        ("T" . teams4e-calendar-open-chat)
@@ -1700,6 +1816,7 @@ Follow opens Outlook for manual completion and never sends an RSVP."
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map special-mode-map)
     (dolist (binding '(("o" . teams4e-calendar-open-outlook)
+                       ("O" . teams4e-calendar-open-outlook-web)
                        ("?" . teams4e-calendar-actions)
                        ("f" . teams4e-calendar-follow-in-outlook)
                        ("v" . teams4e-calendar-join)
@@ -1718,7 +1835,7 @@ Read the public mode map so user customizations remain authoritative."
     (dolist (state '(normal motion))
       (dolist (key '("j" "k" "M-j" "M-k" "J" "K" "S" "h" "l" "H" "L"
                      "t" "N" "f" "F" "!" "s" "}" "{" "B" "W" "?" "+" "TAB" "<tab>" "RET"
-                     "a" "r" "A" "C" "T" "v" "o"))
+                     "a" "r" "A" "C" "T" "v" "o" "O"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-mode-map (kbd key)))))))
 
@@ -1740,12 +1857,14 @@ Read the public mode map so user customizations remain authoritative."
   (setq-local word-wrap t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
-      (dolist (key '("f" "?" "a" "r" "A" "C" "T" "v" "o"))
+      (dolist (key '("f" "?" "a" "r" "A" "C" "T" "v" "o" "O"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-event-mode-map (kbd key)))))))
 
 ;; Extend a reader map already loaded before this command was available.
 (dolist (map (list teams4e-calendar-mode-map teams4e-calendar-event-mode-map))
+  (unless (lookup-key map (kbd "O"))
+    (define-key map (kbd "O") #'teams4e-calendar-open-outlook-web))
   (when (memq (lookup-key map (kbd "a")) '(nil teams4e-calendar-respond))
     (define-key map (kbd "a") #'teams4e-calendar-event-actions)))
 

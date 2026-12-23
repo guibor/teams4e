@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from teams4e_cache import TeamsCache
-from teams4e_calendar import calendar_attendees, calendar_draft_payload
+from teams4e_calendar import calendar_attendees, calendar_draft_payload, check_cancellable_meeting
 from teams4e_history import bounded_history, message_time
 
 
@@ -1300,6 +1300,13 @@ class MockTenant:
       events.append(event)
       self._write()
       return {"status": "created", "event": copy.deepcopy(event)}
+    if args[:4] == ["teams", "calendar", "event", "cancel"]:
+      event_id = str(option(args, "--eventId"))
+      event = self._meeting_event(event_id)
+      check_cancellable_meeting(event, event_id)
+      event["isCancelled"] = True
+      self._write()
+      return {"status": "accepted", "eventId": event_id}
     if args[:4] == ["teams", "calendar", "event", "reschedule"]:
       event = self._meeting_event(str(option(args, "--eventId")))
       if not (event.get("isOrganizer") and not event.get("isCancelled")

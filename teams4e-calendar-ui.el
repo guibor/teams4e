@@ -131,7 +131,10 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
     (when event
       (when agenda (push '("Event: read invitation" . teams4e-calendar-open-event) actions))
       (push '("Event: capture to Org" . teams4e-calendar-capture) actions)
-      (push '("Event: open Outlook" . teams4e-calendar-open-outlook) actions)
+      (push '("Event: open Outlook app" . teams4e-calendar-open-outlook) actions)
+      (push '("Event: open Outlook web" . teams4e-calendar-open-outlook-web) actions)
+      (when (teams4e-calendar--can-cancel-p event)
+        (push '("Event: cancel meeting" . teams4e-calendar-cancel-meeting) actions))
       (when (teams4e-calendar--can-follow-p event)
         (push '("Event: follow in Outlook" . teams4e-calendar-follow-in-outlook) actions))
       (unless (teams4e--get event 'isCancelled)
@@ -213,17 +216,20 @@ Opening or cancelling the menu neither fetches nor mutates calendar data."
 (defun teams4e-calendar-event-actions ()
   "Choose an invitation action with one key, from reader or agenda.
 Use a to accept, t for tentative, d to decline, f for Follow in Outlook,
-r to reschedule or propose,
-c to capture, T for the chat, v to join, and o for Outlook."
+r to reschedule or propose, x to cancel a meeting you organized,
+c to capture, T for the chat, v to join, o for Outlook app, O for web."
   (interactive)
   (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
                (source (current-buffer))
                (id (teams4e--get event 'id))
                (generation (buffer-local-value 'teams4e-calendar--generation owner))
                (choices '((?c "capture" "Capture an action to Org")
-                          (?o "Outlook" "Open the invitation in Outlook")
+                          (?o "Outlook app" "Open the invitation in desktop Outlook")
+                          (?O "Outlook web" "Open the invitation in your browser")
                           (?q "quit" "Leave without changes"))))
     (unless (teams4e--get event 'isCancelled)
+      (when (teams4e-calendar--can-cancel-p event)
+        (push '(?x "cancel meeting" "Notify attendees and cancel only this meeting") choices))
       (unless (teams4e--get event 'isAllDay)
         (push (list ?r (if (teams4e--get event 'isOrganizer) "reschedule" "propose time")
                     "Inspect calendars and choose another time") choices))
@@ -255,6 +261,8 @@ c to capture, T for the chat, v to join, and o for Outlook."
             (?c (teams4e-calendar-capture))
             (?T (teams4e-calendar-open-chat))
             (?v (teams4e-calendar-join))
+            (?x (teams4e-calendar-cancel-meeting))
+            (?O (teams4e-calendar-open-outlook-web))
             (?o (teams4e-calendar-open-outlook))))))))
 
 (provide 'teams4e-calendar-ui)
