@@ -508,14 +508,14 @@ replacing a submitted draft after an ambiguous failure."
   (evil-make-overriding-map teams4e-calendar-compose-mode-map 'motion))
 
 ;;;###autoload
-(defun teams4e-calendar-create ()
-  "Open a meeting form, without sending or fetching."
+(defun teams4e-calendar-create (&optional selected-slot)
+  "Open a meeting form for SELECTED-SLOT or point, without sending or fetching."
   (interactive)
   (let* ((owner (and (derived-mode-p 'teams4e-calendar-mode) (current-buffer)))
          (calendar (if owner teams4e-calendar--id teams4e-calendar-id))
          (name (if owner teams4e-calendar--name (if calendar "Configured calendar" "Primary calendar")))
          (day (and owner (get-text-property (point) 'teams4e-calendar-day-time)))
-         (item (and owner (get-text-property (point) 'teams4e-calendar-item)))
+         (item (or selected-slot (and owner (get-text-property (point) 'teams4e-calendar-item))))
          (slot (and (eq (car-safe item) 'slot) item))
          (start (or (and owner (get-text-property (point) 'teams4e-calendar-row-start))
                     (and day (time-add day (* 3600 (car teams4e-calendar-work-hours))))
@@ -567,9 +567,13 @@ Only explicit submission saves it."
                            (* 60 minutes)))))))
     (unless (funcall fits) (teams4e-calendar-find-free-slot minutes))
     (unless (funcall fits) (user-error "Slot no longer fits; choose free time again")))
+  (teams4e-calendar-compose--focus-draft minutes))
+
+(defun teams4e-calendar-compose--focus-draft (minutes &optional slot)
+  "Draft MINUTES of personal time in the validated SLOT or at point."
   (let* ((teams4e-calendar-new-duration minutes)
          (teams4e-calendar-new-online-meeting nil)
-         (buffer (teams4e-calendar-create)))
+         (buffer (if slot (teams4e-calendar-create slot) (teams4e-calendar-create))))
     (with-current-buffer buffer
       (teams4e-calendar-compose--put "TITLE" "Focus time")
       (teams4e-calendar-compose--render))

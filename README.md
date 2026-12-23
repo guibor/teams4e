@@ -580,6 +580,13 @@ This is a useful calendar companion, not a complete replacement for Outlook.
 Teams meeting-chat view. Ordinary appointments, focus blocks, all-day events,
 and recurring occurrences appear even when there is no associated Teams chat.
 
+Three [planning views](CALENDAR.md#planning-views) work from the same loaded
+calendar. Press `P` to compare days side by side. On a free half hour, `+`
+starts a meeting draft and `B` drafts focus time. Press `i` to review pending
+invitations, with clashes first, or `X` to see exactly which minutes overlap.
+For example, on a conflicting invitation press `X` to see the other meeting,
+then `r` on the one you want to move. `q` returns to your place in the agenda.
+
 The day-grouped agenda centers on the current or nearest time on first load.
 By default it shows seven days from today, including next week's workdays even
 when opened on Thursday. `t` resets that window to today; `w` starts it on the

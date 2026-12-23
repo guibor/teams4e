@@ -29,6 +29,9 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `C-u F` | Choose a different minimum free duration |
 | `s` | Jump to a visible meeting through completion, without changing filters |
 | `W` | Jump to the overview of the loaded range |
+| `P` | Plan on a half-hour grid, with up to seven days side by side |
+| `i` | Review upcoming invitations, with conflicts first |
+| `X` | See exact upcoming overlaps and act on each meeting |
 | `?` | Contextual actions with your currently active bindings |
 | `}` / `{` | Next / previous conflict; unfold its meeting actions |
 | `B` | Draft a personal focus block in a fitting free slot |
@@ -52,6 +55,44 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `C` | Org capture: title, link, time, location, and event ID |
 | `g` | Refresh the displayed range |
 | `q` | Quit the current pane |
+
+### Planning Views
+
+From the agenda, switch between the three views with `P`, `i` and `X`. They
+share one reusable buffer. Press the same key again or `q` to return to the
+agenda. `g` refreshes the owning calendar. Switching views and moving around
+do not contact Graph. All three show the **unfiltered, loaded range** of the
+selected calendar. A loading or incomplete range does not produce a plan.
+
+**Time grid** (`teams4e-calendar-planner`). Each column is one local day.
+Use `h/l` to move between days, including beyond the visible columns on a
+narrow screen, and `j/k` or `M-j/M-k` to move by half an hour. The grid uses
+your configured working hours. The header shows exact times and full titles.
+`|` continues a meeting. `!` marks an actual overlap. Two short, back-to-back
+meetings in one cell count as separate events, not a clash. `RET` opens an
+invitation or lets you choose which one to read.
+
+Only fully free cells on workdays offer drafts. The first such cell shows
+the available duration from that boundary; dots continue the opening. Select
+any cell in it and press `+` or `RET` for a meeting, or `B` for a focus block.
+The form starts at your selection, not the beginning of the gap. Check
+guests' availability with `f` in the form. Nothing is submitted here.
+Off days, clock-change cells and partial gaps are not offered as free.
+Use the agenda for exact short gaps and events outside working hours.
+
+**Invitations** (`teams4e-calendar-invitations`). The inbox groups upcoming
+blocking invitations into unanswered with overlaps, other unanswered, and
+tentative. It skips events you organized, nonblocking events and invitations
+explicitly requesting no response. Each occurrence appears once. An accepted
+invitation drops out on a successful response.
+
+**Conflicts** (`teams4e-calendar-clashes`). `X` on an overlapping invitation
+selects it alongside the competing events. Each group is one exact interval,
+not the total duration of the meetings. A three-way clash lasting ten minutes
+counts as ten overlapping minutes per invitation, not twenty. In both lists
+`j/k` visit meetings and `h/l` jump to a different date in list order.
+Use `a` for actions, `r` to propose or reschedule, `T` for chat, `o/O` for
+Outlook app/web, or `?` to discover the commands and your effective bindings.
 
 ### Opening And Cancelling
 
@@ -541,9 +582,8 @@ The first UI borrows the readable agenda approach from Org Agenda and
 [calfw](https://github.com/haji-ali/emacs-calfw). It works in terminal Emacs and
 with variable-width themes without a graphical dependency.
 
-This release uses **day/week/month agenda lists**, not a graphical time-block
-grid. A calfw adapter or time-block view is a good next presentation layer, but
-should consume these same event objects rather than introduce a second store.
+The day, week and month agendas and the optional time grid consume the
+same event objects. The grid works in terminal and graphical Emacs.
 [org-timeblock](https://github.com/ichernyshovvv/org-timeblock) is attractive for
 Org tasks; importing Outlook events into Org solely to drive it would add the
 synchronization problem this implementation deliberately avoids.
@@ -552,9 +592,10 @@ synchronization problem this implementation deliberately avoids.
 
 - One selected calendar at a time; no merged multi-account calendar.
 - No background calendar polling or persistent offline event cache.
-- Create/delete, general editing, recurrence rules, all-day moves, and attendee
-  changes open Outlook. Native actions include RSVP, proposals, moving your own
-  timed occurrence, join/chat, and capture.
+- General editing, recurrence rules, all-day moves, deletion of personal
+  appointments and changing existing attendee lists remain in Outlook.
+  Native actions include creating timed invitations, cancelling one organized
+  meeting, RSVP, proposals, moving a timed occurrence, join/chat, and capture.
 - No automatic export to Org Agenda or modification of Org task files.
 - Validation uses unit tests and an isolated synthetic tenant, not an actual
   company account. Real tenant permissions and policy still need a user check.

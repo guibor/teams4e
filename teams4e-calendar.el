@@ -20,6 +20,9 @@
 (autoload 'teams4e-calendar-overview "teams4e-calendar-ui" nil t)
 (autoload 'teams4e-calendar-actions "teams4e-calendar-ui" nil t)
 (autoload 'teams4e-calendar-event-actions "teams4e-calendar-ui" nil t)
+(autoload 'teams4e-calendar-planner "teams4e-calendar-plan" nil t)
+(autoload 'teams4e-calendar-invitations "teams4e-calendar-plan" nil t)
+(autoload 'teams4e-calendar-clashes "teams4e-calendar-plan" nil t)
 
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function evil-local-set-key "evil-core" (state key def))
@@ -84,6 +87,7 @@ The URL is appended as one argument.  No background-tab guarantee is possible."
 (defvar-local teams4e-calendar--loading nil)
 (defvar-local teams4e-calendar--owner nil)
 (defvar-local teams4e-calendar--event-id nil)
+(defvar-local teams4e-calendar--after-render-hook nil)
 (defvar-local teams4e-calendar--focus nil)
 (defvar-local teams4e-calendar--focus-day-heading nil)
 (defvar-local teams4e-calendar--fold-state nil
@@ -1044,7 +1048,8 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
     (when teams4e-calendar--focus
       (teams4e-calendar--focus-time teams4e-calendar--focus teams4e-calendar--focus-day-heading)
       (when (and loaded (not teams4e-calendar--loading))
-        (setq teams4e-calendar--focus nil teams4e-calendar--focus-day-heading nil)))))
+        (setq teams4e-calendar--focus nil teams4e-calendar--focus-day-heading nil)))
+    (run-hooks 'teams4e-calendar--after-render-hook)))
 
 (defun teams4e-calendar--cancel ()
   "Cancel any request owned by this buffer."
@@ -1792,6 +1797,9 @@ Follow opens Outlook for manual completion and never sends an RSVP."
 
 ;; Extend already-loaded maps during a Lisp-only update, preserving custom keys.
 (dolist (binding '(("+" . teams4e-calendar-create)
+                   ("P" . teams4e-calendar-planner)
+                   ("i" . teams4e-calendar-invitations)
+                   ("X" . teams4e-calendar-clashes)
                    ("M-j" . teams4e-calendar-next-event)
                    ("M-k" . teams4e-calendar-previous-event)
                    ("S" . teams4e-calendar-toggle-duration)
@@ -1835,7 +1843,7 @@ Read the public mode map so user customizations remain authoritative."
     (dolist (state '(normal motion))
       (dolist (key '("j" "k" "M-j" "M-k" "J" "K" "S" "h" "l" "H" "L"
                      "t" "N" "f" "F" "!" "s" "}" "{" "B" "W" "?" "+" "TAB" "<tab>" "RET"
-                     "a" "r" "A" "C" "T" "v" "o" "O"))
+                     "a" "r" "A" "C" "T" "v" "o" "O" "P" "i" "X"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-mode-map (kbd key)))))))
 

@@ -159,6 +159,9 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
                                   (cons (if (eq (car-safe item) 'slot) "Free slot: draft focus block" "Plan: focus block")
                                         #'teams4e-calendar-block-time))
                             '(("Plan: find free time" . teams4e-calendar-find-free-slot)
+                              ("Plan: time grid" . teams4e-calendar-planner)
+                              ("Plan: invitation inbox" . teams4e-calendar-invitations)
+                              ("Plan: resolve conflicts" . teams4e-calendar-clashes)
                               ("Navigate: overview" . teams4e-calendar-overview)
                               ("Navigate: jump to meeting" . teams4e-calendar-jump-event)
                               ("Navigate: next conflict" . teams4e-calendar-next-conflict)
@@ -174,7 +177,20 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
                               ("View: month" . teams4e-calendar-month)
                               ("View: choose calendar" . teams4e-calendar-select)
                               ("View: refresh" . teams4e-calendar-refresh)))))
-    (append (if agenda actions (nreverse actions)) '(("Close pane" . quit-window)))))
+    (if (derived-mode-p 'teams4e-calendar-plan-mode)
+        (append
+         (when (get-text-property (point) 'teams4e-calendar-plan-slot)
+           '(("Free slot: draft meeting" . teams4e-calendar-plan-draft)
+             ("Free slot: draft focus block" . teams4e-calendar-plan-focus)))
+         (when (or event (get-text-property (point) 'teams4e-calendar-plan-ids))
+           '(("Event: read invitation" . teams4e-calendar-plan-activate)))
+         (nreverse actions)
+         '(("Plan: time grid" . teams4e-calendar-planner)
+           ("Plan: invitation inbox" . teams4e-calendar-invitations)
+           ("Plan: resolve conflicts" . teams4e-calendar-clashes)
+           ("View: refresh" . teams4e-calendar-plan-refresh)
+           ("Return to agenda" . teams4e-calendar-plan-quit)))
+      (append (if agenda actions (nreverse actions)) '(("Close pane" . quit-window))))))
 
 (defun teams4e-calendar-ui--binding-label (command)
   "Describe only currently effective keys for COMMAND, or its M-x fallback."
@@ -182,17 +198,26 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
                           (where-is-internal command (current-active-maps t)))))
     (if keys (mapconcat #'key-description keys ", ") (format "M-x %s" command))))
 
+(defun teams4e-calendar-ui--context-key ()
+  "Identify the actual agenda behind a reader or planner during completion."
+  (let ((owner (or teams4e-calendar--owner (current-buffer))))
+    (when (buffer-live-p owner)
+      (with-current-buffer owner
+        (list owner (teams4e-calendar--key) teams4e-calendar--generation)))))
+
 ;;;###autoload
 (defun teams4e-calendar-actions ()
   "Choose a contextual action, annotated with the actual active key bindings.
 Opening or cancelling the menu neither fetches nor mutates calendar data."
   (interactive)
-  (unless (derived-mode-p 'teams4e-calendar-mode 'teams4e-calendar-event-mode)
+  (unless (derived-mode-p 'teams4e-calendar-mode 'teams4e-calendar-event-mode
+                          'teams4e-calendar-plan-mode)
     (user-error "Open a calendar agenda or invitation first"))
   (let* ((source (current-buffer))
          (item (get-text-property (point) 'teams4e-calendar-item))
          (id teams4e-calendar--event-id)
-         (range (teams4e-calendar--key))
+         (range (teams4e-calendar-ui--context-key))
+         (ids (get-text-property (point) 'teams4e-calendar-plan-ids))
          (actions (teams4e-calendar-ui--actions))
          (choices (mapcar (lambda (entry)
                             (cons (format "%s  [%s]" (car entry)
@@ -202,13 +227,15 @@ Opening or cancelling the menu neither fetches nor mutates calendar data."
          (command (cdr (assoc choice choices))))
     (unless (buffer-live-p source) (user-error "Calendar buffer was closed"))
     (with-current-buffer source
-      (unless (and (equal range (teams4e-calendar--key)) (equal id teams4e-calendar--event-id))
+      (unless (and range (equal range (teams4e-calendar-ui--context-key))
+                   (equal id teams4e-calendar--event-id))
         (user-error "Calendar context changed; reopen the action menu"))
       (when item
         (let ((position (teams4e-calendar--find-item item)))
           (unless position (user-error "Calendar item changed; reopen the action menu"))
           (goto-char position)))
-      (unless (memq command (mapcar #'cdr (teams4e-calendar-ui--actions)))
+      (unless (and (equal ids (get-text-property (point) 'teams4e-calendar-plan-ids))
+                   (memq command (mapcar #'cdr (teams4e-calendar-ui--actions))))
         (user-error "Action is no longer available"))
       (call-interactively command))))
 

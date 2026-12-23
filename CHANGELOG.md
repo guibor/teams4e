@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- In Calendar use `P` for a time grid, `i` for the invitation inbox, or `X`
+  for exact conflicts. Draft from a selected free half hour and return with
+  `q`. These views share the agenda snapshot and need no new backend commands.
+
 - Use `o` for the desktop app and `O` for the browser in Teams and Calendar.
   The default Outlook desktop handler targets macOS.
 - Cancel a meeting you organized with `a x` in the agenda or reader. Confirm

@@ -1182,6 +1182,10 @@
           (day (teams4e-calendar--day-key teams4e-calendar--date)) result)
       (use-local-map map)
       (define-key map (kbd "C") nil)
+      ;; The agenda also installs C in Evil's higher-priority local maps.
+      (when (featurep 'evil)
+        (dolist (state '(normal motion))
+          (evil-local-set-key state (kbd "C") nil)))
       (define-key map (kbd "C-c c") #'teams4e-calendar-capture)
       (goto-char (teams4e-calendar--find-item (list 'event day "A")))
       (cl-letf (((symbol-function 'completing-read)
