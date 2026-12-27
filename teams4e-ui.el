@@ -5368,8 +5368,8 @@ INITIAL, when non-nil, is inserted into an otherwise empty compose buffer."
 (defun teams4e-send (&optional participant)
   "Compose a Teams message for the current or selected chat.
 
-With PARTICIPANT non-nil, prompt for email addresses.  For multiple addresses
-choose separate private messages or one shared chat."
+With PARTICIPANT non-nil, prompt for email addresses.  Multiple addresses
+default to one shared chat without a name.  Use d for separate DMs."
   (interactive "P")
   (cond
    (participant

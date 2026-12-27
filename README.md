@@ -456,11 +456,13 @@ the background. After each selection, **Done** is first, followed by a
 Type another name to keep adding, or press `RET` on **Done**. For several
 people, review the addresses and choose:
 
-- `RET` or `d`: write once, then use `C-c C-c` to send a separate private
-  message in each person's one-to-one chat.
-- `g`: create one shared group. Everyone sees the same conversation.
-  Enter a group name or leave it blank for an unnamed group.
+- `RET` (default): open **one shared chat** with everyone selected. No
+  group name is assigned or requested. Everyone sees the same replies.
+- `g`: give the shared group a name.
+- `d`: send separately to each person's private one-to-one chat.
 - `e`: edit the list before any chat is created.
+
+The same choices apply to forwards. Review the draft and use `C-c C-c` to send.
 
 A sender from any cached
 chat or channel message remains discoverable even when old chat metadata lacks

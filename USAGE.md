@@ -130,8 +130,9 @@ Choose a removal row to drop just that person. With Orderless you can also
 type `rem ada` to narrow to Ada's row. `DEL` on an empty prompt undoes the
 last addition; with text in the prompt it still deletes text. Removing
 everyone brings back existing chats in `f`. `C-g` in the picker cancels.
-Press `RET` on **Done** to review delivery. For several people, `RET` opens
-separate DMs, `g` creates one shared group, and `e` returns to the list.
+Press `RET` on **Done** to review delivery. For several people, press
+`RET` again for one shared chat without a name. Use `g` for a named group,
+`d` for separate DMs, or `e` to return to the list.
 Review the draft and send with `C-c C-c`.
 
 Directory access and chat creation still depend on tenant permissions; no new
@@ -269,13 +270,16 @@ Use `N` for a new chat. Select people one at a time, then choose **Done**. Cache
 people complete immediately; free names search the tenant directory; exact
 email/UPN input is accepted as a fallback. For multiple people:
 
-- `RET` or `d` opens one draft labeled **Separate DMs**. `C-c C-c` sends the
+- `RET` opens one **Shared chat** without asking for a group name. Everyone
+  can read and reply to the same message. The participant names you see
+  are a display label, not a chat title.
+- `g` asks for a group name. Leave it blank for the same result as `RET`.
+- `d` opens one draft labeled **Separate DMs**. `C-c C-c` sends the
   same message privately to each person, in order. Scheduling requires
   individual drafts.
-- `g` opens one shared group. A blank name means an unnamed group, not DMs.
 - `e` returns to the same picker to add or remove people before creating a chat.
 
-If delivery stops, the draft keeps only unconfirmed recipients. Check the
+If separate DM delivery stops, the draft keeps only unconfirmed recipients. Check the
 first person's chat before pressing `C-c C-c` again. Choose `s` if it arrived,
 `r` to retry, or `c` to cancel the retry. Use `M-x teams4e-compose-drafts`
 to reopen a saved draft.

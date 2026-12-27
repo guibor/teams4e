@@ -1702,6 +1702,23 @@ class GraphBackendTests(unittest.TestCase):
     self.assertEqual(3, len(payload["members"]))
     self.assertIn("me-id", payload["members"][0]["user@odata.bind"])
 
+  def test_multi_person_chat_without_topic_is_one_unnamed_conversation(self) -> None:
+    with mock.patch.object(
+        backend, "graph_json", side_effect=[{"id": "me-id"}, {"id": "chat-id"}]
+    ) as request, mock.patch.object(
+        backend, "resolve_user_ids", return_value=["ada-id", "grace-id"]
+    ):
+      backend.create_chat(["ada-id", "grace-id"], "token")
+    self.assertEqual(2, request.call_count)  # /me, then a single chat creation.
+    self.assertEqual("/chats", request.call_args.args[0])
+    self.assertEqual("POST", request.call_args.kwargs["method"])
+    payload = request.call_args.kwargs["payload"]
+    self.assertEqual("group", payload["chatType"])
+    self.assertNotIn("topic", payload)
+    self.assertEqual(3, len(payload["members"]))
+    for member, user_id in zip(payload["members"], ("me-id", "ada-id", "grace-id")):
+      self.assertIn(user_id, member["user@odata.bind"])
+
   def test_sqlite_cache_round_trip_search_and_private_mode(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       path = Path(directory) / "nested" / "teams.sqlite3"

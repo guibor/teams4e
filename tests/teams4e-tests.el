@@ -6285,8 +6285,9 @@
                        (should (string-match-p "Ada <ada@example.test>, Grace" prompt))
                        ?e)
                    (should (string-match-p "Grace <grace@example.test>, Don" prompt))
-                   ?g)))
-              ((symbol-function 'read-string) (lambda (&rest _) "Forward group"))
+                   ?\r)))
+              ((symbol-function 'read-string)
+               (lambda (&rest _) (ert-fail "Default forward must not ask for a group name")))
               ((symbol-function 'teams4e--run-json)
                (lambda (args success &rest _)
                  (unless (equal args '("teams" "cache" "recipient" "list"))
@@ -6295,8 +6296,7 @@
                    (funcall success '((id . "forward-group") (chatType . "group")))))))
       (teams4e--select-forward-target (lambda (target) (setq result target))))
     (should (equal "forward-group" (teams4e--chat-id result)))
-    (should (equal '("teams" "chat" "create" "--userId" "grace" "--userId" "don"
-                     "--topic" "Forward group")
+    (should (equal '("teams" "chat" "create" "--userId" "grace" "--userId" "don")
                    create-args))))
 
 (ert-deftest teams4e-own-message-and-explicit-selection-have-distinct-faces ()

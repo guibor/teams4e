@@ -28,8 +28,8 @@
 - Open the selected invitation in Outlook with `a f` or **Respond → Follow**.
   Click Follow in Outlook to complete the action. Teams4e sends no RSVP.
 
-- Default to separate one-to-one messages when selecting multiple people
-  for a new message or forward. Choose `g` explicitly to create a shared group.
+- Default to one unnamed shared chat when selecting multiple people for a
+  new message or forward. Press `g` for a named group or `d` for separate DMs.
   The draft records pending recipients if private delivery is interrupted.
 
 - Keep rich message tables on the normal reader background and omit empty

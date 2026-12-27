@@ -3252,7 +3252,8 @@ Attachment links are included; this does not copy protected attachment bytes."
 ;;;###autoload
 (defun teams4e-forward-message (&optional multiple)
   "Choose a person or chat and compose an editable forward at point.
-With MULTIPLE, choose people and then separate DMs or one shared chat.
+With MULTIPLE, choose people only.  Several people default to one
+shared chat without a name.
 Sending remains explicit with C-c C-c.  Any existing draft for the
 destination is preserved, with the forward appended."
   (interactive "P")
@@ -3691,32 +3692,29 @@ RESOLVED holds distinct chats in reverse selection order."
     (funcall callback (teams4e--direct-target (nreverse resolved)))))
 
 (defun teams4e--create-chat-for-people (people callback)
-  "Pass a private target or an explicitly shared chat to CALLBACK.
+  "Pass a single chat for PEOPLE to CALLBACK unless separate DMs are chosen.
 Return :edit instead if the user wants to revise PEOPLE first."
   (unless people (user-error "Choose at least one Teams participant"))
   (pcase (and (cdr people)
               (read-char-choice
-               (format "%d people: %s\n[RET/d] separate DMs  [g] shared group  [e] edit: "
+               (format "%d people: %s\n[RET] one shared chat (no name)  [g] named group  [d] separate DMs  [e] edit: "
                        (length people)
                        (mapconcat #'teams4e--recipient-label people ", "))
-               '(?\r ?d ?g ?e)))
+               '(?\r ?g ?d ?e)))
     (?e :edit)
-    ((or ?d ?\r)
+    (?d
      (message "Opening separate private chats...")
      (teams4e--resolve-direct-chats people callback))
+    (?g (teams4e--create-single-chat
+         people callback (string-trim (read-string "Group name (blank for unnamed): "))))
     (_ (teams4e--create-single-chat people callback))))
 
-(defun teams4e--create-single-chat (people callback)
-  "Create one chat for PEOPLE and pass it to CALLBACK."
-  (let* ((identifiers
-          (mapcar #'teams4e--new-chat-person-identifier people))
-         (topic (if (> (length people) 1)
-                    (string-trim (read-string "Shared group name (blank for unnamed): "))
-                  ""))
-         (args '("teams" "chat" "create")))
-    (dolist (identifier identifiers)
-      (setq args (append args (list "--userId" identifier))))
-    (unless (string-empty-p topic)
+(defun teams4e--create-single-chat (people callback &optional topic)
+  "Create one chat for PEOPLE, unnamed unless TOPIC is given, for CALLBACK."
+  (let ((args '("teams" "chat" "create")))
+    (dolist (person people)
+      (setq args (append args (list "--userId" (teams4e--new-chat-person-identifier person)))))
+    (when (and topic (not (string-empty-p topic)))
       (setq args (append args (list "--topic" topic))))
     (message "Creating Teams chat...")
     (teams4e--run-json
@@ -3965,12 +3963,13 @@ is supplied, an existing chat can be chosen instead of a list of people."
 
 ;;;###autoload
 (defun teams4e-new-chat ()
-  "Compose separate direct messages or create a shared group chat.
+  "Compose a message to one person or one shared chat.
 
 Select a person, then press RET on Done or type another name.  Choose a
 Remove row to drop a person, or press DEL on empty input to undo the last
-addition.  For multiple people choose private DMs, a shared group, or
-edit the selection.  The resulting draft is not sent automatically."
+addition.  For multiple people RET opens one unnamed chat, g asks for a
+group name, d opens separate DMs, and e edits the selection.  The draft
+is not sent automatically."
   (interactive)
   (teams4e--pick-chat-people nil))
 
@@ -4238,8 +4237,11 @@ Interactively, ask before putting several people into one shared group."
     (setq header-line-format
           (format "%sTo: %s%s [%s] - %d attachment%s, %d mention%s - C-c C-c send"
                 (or reply-label "")
-                (if (equal "group" (teams4e--get teams4e-compose--target 'chatType))
-                    "Shared group: " "")
+                (cond
+                 ((not (equal "group" (teams4e--get teams4e-compose--target 'chatType))) "")
+                 ((string-blank-p (or (teams4e--get teams4e-compose--target 'topic) ""))
+                  "Shared chat: ")
+                 (t "Shared group: "))
                 (teams4e--target-label
                  teams4e-compose--target)
                 (if (eq teams4e-compose--editor 'text)
