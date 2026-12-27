@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Choose **Other** after the reaction favorites with `+` or `-` to search
+  Emacs's emoji catalog by name. Exact names and pasted emoji also work
+  directly in the first prompt.
+
 - Share an editable recipient picker across `N`, `f` and `a F`. Keep Done
   first, remove individual recipients, undo with `DEL` on empty input,
   and use `e` to revise the list at the delivery prompt. Forwarding no

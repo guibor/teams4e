@@ -441,8 +441,9 @@ view returned beside them."
   '(("fire" . "🔥") ("confetti" . "🎉") ("star" . "⭐") ("glowing star" . "🌟")
     ("thumbs up" . "👍") ("heart" . "❤️") ("laugh" . "😂") ("surprised" . "😮")
     ("sad" . "😢") ("angry" . "😡"))
-  "Named emoji offered when adding or removing a message reaction.
-The first entry is the default when adding.  Other emoji can be pasted."
+  "Favorite emoji offered when adding or removing a message reaction.
+The first entry is the default when adding.  Other opens Emacs's emoji
+catalog after these favorites.  Emoji can also be pasted directly."
   :type '(alist :key-type string :value-type string)
   :group 'teams4e)
 

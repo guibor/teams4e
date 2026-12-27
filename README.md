@@ -395,9 +395,11 @@ the same picker with people only. Pick a **Remove:** row to change your
 mind. Forwarding appends the message to an editable draft without sending.
 See [forwarding and recipient lookup](USAGE.md#composition).
 
-On a chat or channel message, press `+` to react by name: `fire` (the default),
-`confetti`, `star`, or `glowing star`, for example. Use `-` to remove your
-reaction. Customize `teams4e-reactions` for a different shortlist or default.
+On a chat or channel message, press `+` to react or `-` to remove a reaction.
+`+ RET` picks fire by default. Choose **Other** after the favorites to search
+Emacs's emoji catalog with previews. You can also type an exact name such as
+`rocket` or paste one emoji directly. Customize `teams4e-reactions` to change
+the favorites and their order.
 The reaction line under each chat or channel message shows who reacted,
 grouped by reaction. No hover or extra command is needed.
 

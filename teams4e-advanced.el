@@ -3096,20 +3096,74 @@ resolve the linked event.  This is the primary mu4e-style `a a' action."
          (with-current-buffer buffer (teams4e--refresh-current-view)))
        (message "%s" label)))))
 
-(defun teams4e--read-reaction (&optional remove)
-  "Choose a named reaction or paste an emoji for adding or, if REMOVE, removal."
-  (let* ((completion-ignore-case t)
+(defvar emoji--names)
+(defvar emoji-alternate-names)
+
+(defun teams4e--reaction-emojis ()
+  "Index Emacs's emoji names on demand, including multi-codepoint variants."
+  (let ((table (make-hash-table :test #'equal)))
+    ;; The built-in emoji-search command inserts into a buffer and can
+    ;; start a second transient.  We only need its Unicode labels here.
+    (when (and (require 'emoji-labels nil t)
+               (boundp 'emoji--names) (hash-table-p emoji--names))
+      (maphash (lambda (glyph label)
+                 (let ((name (downcase label)))
+                   ;; Prefer fully qualified emoji over text variants.
+                   (when (> (length glyph) (length (gethash name table)))
+                     (puthash name glyph table))))
+               emoji--names))
+    (when (boundp 'emoji-alternate-names)
+      (dolist (entry emoji-alternate-names)
+        (dolist (name (cdr entry))
+          (puthash (downcase name) (car entry) table))))
+    table))
+
+(defun teams4e--pasted-emoji-p (text)
+  "Accept a known emoji sequence or a single newer pictograph in TEXT."
+  (or (and (boundp 'emoji--names) (hash-table-p emoji--names)
+           (gethash text emoji--names))
+      (and (not (string-empty-p text))
+           (<= #x1f000 (aref text 0) #x1faff)
+           (not (cdr (string-glyph-split text))))))
+
+(defun teams4e--other-reaction (&optional input)
+  "Look up INPUT or prompt for another emoji, without editing the message."
+  (let* ((table (teams4e--reaction-emojis))
          (completion-extra-properties
           (list :annotation-function
-                (lambda (name) (concat "  " (cdr (assoc-string name teams4e-reactions t))))))
+                (lambda (name) (concat "  " (gethash name table)))))
+         (choice (or input
+                     (string-trim
+                      (completing-read "Emoji name or paste: " table nil nil)))))
+    (or (gethash (downcase choice) table)
+        (and (teams4e--pasted-emoji-p choice) choice)
+        (user-error "Choose an emoji by name or paste one"))))
+
+(defun teams4e--read-reaction (&optional remove)
+  "Choose a favorite, search Other, or paste an emoji for adding or removal."
+  (let* ((completion-ignore-case t)
+         (other (if (assoc-string "Other" teams4e-reactions t) "Other..." "Other"))
+         (names (append (mapcar #'car teams4e-reactions) (list other)))
+         (collection
+          (lambda (input pred action)
+            (if (eq action 'metadata)
+                '(metadata (display-sort-function . identity)
+                           (cycle-sort-function . identity))
+              (complete-with-action action names input pred))))
+         (completion-extra-properties
+          (list :annotation-function
+                (lambda (name)
+                  (if (equal name other) "  Search all emoji"
+                    (concat "  " (cdr (assoc-string name teams4e-reactions t)))))))
          (default (unless remove (caar teams4e-reactions)))
          (choice (string-trim
-                  (completing-read (cond (remove "Remove reaction: ")
-                                         (default (format "Reaction (default %s): " default))
+                  (completing-read (cond (remove (format "Remove reaction (%s for all): " other))
+                                         (default (format "Reaction (RET %s, %s for all): " default other))
                                          (t "Reaction: "))
-                                   teams4e-reactions nil nil nil nil default))))
+                                   collection nil nil nil nil default))))
     (when (string-empty-p choice) (user-error "Choose a reaction or paste an emoji"))
-    (or (cdr (assoc-string choice teams4e-reactions t)) choice)))
+    (or (cdr (assoc-string choice teams4e-reactions t))
+        (teams4e--other-reaction (unless (string-equal-ignore-case choice other) choice)))))
 
 (defun teams4e-message-react (reaction)
   "Set REACTION on the Teams message at point."
