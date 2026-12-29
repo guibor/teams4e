@@ -442,8 +442,8 @@ view returned beside them."
     ("thumbs up" . "👍") ("heart" . "❤️") ("laugh" . "😂") ("surprised" . "😮")
     ("sad" . "😢") ("angry" . "😡"))
   "Favorite emoji offered when adding or removing a message reaction.
-The first entry is the default when adding.  Other opens Emacs's emoji
-catalog after these favorites.  Emoji can also be pasted directly."
+The first entry is the default when adding.  Other appears after the
+first four favorites.  Press ? for the catalog or paste an emoji directly."
   :type '(alist :key-type string :value-type string)
   :group 'teams4e)
 

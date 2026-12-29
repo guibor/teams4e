@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Choose **Other** after the reaction favorites with `+` or `-` to search
+- Press `+ ?` or `- ?`, or choose **Other** below the first four reactions, to search
   Emacs's emoji catalog by name. Exact names and pasted emoji also work
   directly in the first prompt.
 

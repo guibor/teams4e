@@ -3140,10 +3140,12 @@ resolve the linked event.  This is the primary mu4e-style `a a' action."
         (user-error "Choose an emoji by name or paste one"))))
 
 (defun teams4e--read-reaction (&optional remove)
-  "Choose a favorite, search Other, or paste an emoji for adding or removal."
+  "Choose a favorite, press ? for Other, or paste an emoji for adding or removal."
   (let* ((completion-ignore-case t)
          (other (if (assoc-string "Other" teams4e-reactions t) "Other..." "Other"))
-         (names (append (mapcar #'car teams4e-reactions) (list other)))
+         ;; Keep Other on the first page even in a short minibuffer.
+         (favorites (mapcar #'car teams4e-reactions))
+         (names (append (seq-take favorites 4) (list other) (nthcdr 4 favorites)))
          (collection
           (lambda (input pred action)
             (if (eq action 'metadata)
@@ -3153,14 +3155,21 @@ resolve the linked event.  This is the primary mu4e-style `a a' action."
          (completion-extra-properties
           (list :annotation-function
                 (lambda (name)
-                  (if (equal name other) "  Search all emoji"
+                  (if (equal name other) "  ?  Search all emoji"
                     (concat "  " (cdr (assoc-string name teams4e-reactions t)))))))
          (default (unless remove (caar teams4e-reactions)))
-         (choice (string-trim
-                  (completing-read (cond (remove (format "Remove reaction (%s for all): " other))
-                                         (default (format "Reaction (RET %s, %s for all): " default other))
-                                         (t "Reaction: "))
-                                   collection nil nil nil nil default))))
+         (prompt (cond (remove (format "Remove reaction (? %s): " other))
+                       (default (format "Reaction (RET %s, ? %s): " default other))
+                       (t (format "Reaction (? %s): " other))))
+         (choice
+          (catch 'teams4e-reaction-other
+            (minibuffer-with-setup-hook
+                (lambda ()
+                  (let ((map (make-sparse-keymap)))
+                    (define-key map (kbd "?")
+                                (lambda () (interactive) (throw 'teams4e-reaction-other other)))
+                    (use-local-map (make-composed-keymap map (current-local-map)))))
+              (string-trim (completing-read prompt collection nil nil nil nil default))))))
     (when (string-empty-p choice) (user-error "Choose a reaction or paste an emoji"))
     (or (cdr (assoc-string choice teams4e-reactions t))
         (teams4e--other-reaction (unless (string-equal-ignore-case choice other) choice)))))
