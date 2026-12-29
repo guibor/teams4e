@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Show names in `Members added` notices in the reader, inbox preview and
+  Markdown export. Resolve missing names from message authors and the chat
+  roster, including a background roster check for named chats.
+
 - Press `+ ?` or `- ?`, or choose **Other** below the first four reactions, to search
   Emacs's emoji catalog by name. Exact names and pasted emoji also work
   directly in the first prompt.

@@ -330,8 +330,8 @@ an unbounded Graph chat history just to draw the headers buffer."
 (defcustom teams4e-member-enrichment-limit 24
   "Maximum recent chats whose member names are resolved automatically.
 
-Chat list responses omit members.  Resolving unnamed chats therefore needs
-one additional Graph request per chat.  Set this to zero to disable it."
+Unnamed chats and member additions without names can need an extra
+background roster request per chat.  Set this to zero to disable it."
   :type 'integer
   :group 'teams4e)
 

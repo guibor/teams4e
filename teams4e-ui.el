@@ -152,6 +152,10 @@
 (defvar teams4e--connected-user-id nil)
 (defvar teams4e--member-cache (make-hash-table :test #'equal))
 (defvar teams4e--member-inflight (make-hash-table :test #'equal))
+(defvar teams4e--member-event-checks (make-hash-table :test #'equal)
+  "Last addition checked per chat, even if people have since left.")
+(defvar-local teams4e--missing-added-members nil
+  "Unresolved user IDs in the rendered chat's membership notices.")
 (defvar teams4e-meeting-enrichment-timeout)
 (defvar teams4e-meeting-context-cache-seconds)
 (defvar teams4e--meeting-inflight (make-hash-table :test #'equal))
@@ -1124,12 +1128,34 @@ writing temporary files."
       (teams4e--dig identity 'device 'displayName)
       (teams4e--get identity 'displayName)))
 
-(defun teams4e--event-member-names (detail)
-  "Return display names from a Graph event DETAIL member collection."
-  (delq nil
-        (mapcar #'teams4e--event-identity-name
-                (teams4e--payload-list
-                 (teams4e--get detail 'members)))))
+(defun teams4e--event-member-id (member)
+  "Return the user ID from a flat or nested event MEMBER."
+  (let ((id (or (teams4e--dig member 'user 'id)
+                (teams4e--get member 'userId)
+                (teams4e--get member 'id))))
+    (and (stringp id) (not (string-blank-p id)) id)))
+
+(defun teams4e--event-member-name (member names)
+  "Resolve MEMBER using its event identity and the local NAMES index."
+  (let ((id (teams4e--event-member-id member)))
+    (seq-find (lambda (value) (and (stringp value) (not (string-blank-p value))))
+              (list (teams4e--event-identity-name member)
+                    (and id names (gethash id names))
+                    (and id (equal id teams4e--connected-user-id) "You")
+                    (teams4e--get member 'email)
+                    (teams4e--get member 'mail)
+                    (teams4e--get member 'userPrincipalName)))))
+
+(defun teams4e--event-member-names (detail &optional names)
+  "Describe only the affected members of DETAIL, resolving IDs via NAMES."
+  (let ((unknown 0) result)
+    (dolist (member (teams4e--payload-list (teams4e--get detail 'members)))
+      (if-let ((name (teams4e--event-member-name member names)))
+          (push name result)
+        (cl-incf unknown)))
+    (when (> unknown 0)
+      (push (format "%d unknown member%s" unknown (if (= unknown 1) "" "s")) result))
+    (nreverse result)))
 
 (defun teams4e--format-duration (duration)
   "Format ISO 8601 DURATION compactly for a transcript."
@@ -1160,8 +1186,8 @@ writing temporary files."
       "\\([[:lower:][:digit:]]\\)\\([[:upper:]]\\)" "\\1 \\2"
       (or type "System event")))))
 
-(defun teams4e--event-summary (message)
-  "Return a useful human-readable summary for a system MESSAGE."
+(defun teams4e--event-summary (message &optional names)
+  "Summarize system MESSAGE using NAMES to resolve ID-only members."
   (let* ((detail (teams4e--get message 'eventDetail))
          (type (teams4e--event-detail-type message))
          (call-kind
@@ -1172,7 +1198,12 @@ writing temporary files."
          (initiator
           (teams4e--event-identity-name
            (teams4e--get detail 'initiator)))
-         (members (teams4e--event-member-names detail))
+         (members
+          (when (teams4e--get detail 'members)
+            (teams4e--event-member-names
+             detail (or names
+                        (when-let ((id (teams4e--get message 'chatId)))
+                          (teams4e--reactor-index nil `((id . ,id))))))))
          (base
           (pcase type
             ("callStarted" (format "%s started" call-kind))
@@ -1222,13 +1253,13 @@ writing temporary files."
       (equal (teams4e--dig message 'body 'content)
              "<systemEventMessage/>")))
 
-(defun teams4e--message-body (message)
-  "Return a readable body for Teams MESSAGE."
+(defun teams4e--message-body (message &optional names)
+  "Return a readable body for Teams MESSAGE, using NAMES for system events."
   (let ((content (teams4e--dig message 'body 'content)))
     (cond
      ((teams4e--get message 'deletedDateTime) "[Deleted message]")
      ((teams4e--system-event-p message)
-      (teams4e--event-summary message))
+      (teams4e--event-summary message names))
      ((and (stringp content) (not (string-empty-p content)))
       (teams4e--html-to-text content))
      ((teams4e--get message 'subject))
@@ -1709,7 +1740,10 @@ data remains usable.  ERROR-CALLBACK handles failures of the whole operation."
   "Return a compact sender and message preview for CHAT."
   (let* ((preview (teams4e--get chat 'lastMessagePreview))
          (sender (and preview (teams4e--message-sender preview)))
-         (body (and preview (teams4e--message-body preview)))
+         (body (and preview
+                    (teams4e--message-body
+                     preview (when (teams4e--dig preview 'eventDetail 'members)
+                               (teams4e--reactor-index (list preview) chat)))))
          (body (and body (replace-regexp-in-string "[\n\r\t ]+" " " body))))
     (cond
      ((and (stringp body) (not (string-empty-p body)))
@@ -2333,25 +2367,69 @@ Return non-nil when a linked reader exists, even when it already matches."
       (when (derived-mode-p 'teams4e-recent-mode)
         (teams4e--render-recent)))))
 
-(defun teams4e--enrich-members (chats)
-  "Resolve names for bounded unnamed CHATS in one asynchronous backend batch."
-  (let* ((limit (max 0 teams4e-member-enrichment-limit))
-         (selected
-          (seq-take
-           (seq-filter
-            (lambda (chat)
-              (let ((id (teams4e--chat-id chat))
-                    (topic (teams4e--get chat 'topic)))
-                (and id
-                     (not (and (stringp topic)
-                               (not (string-empty-p (string-trim topic)))))
-                     (not (gethash id teams4e--member-cache))
-                     (not (gethash id teams4e--member-inflight)))))
-            chats)
-           limit))
-         (ids (mapcar #'teams4e--chat-id selected)))
-    (when (and ids (not teams4e-offline-mode))
-      (dolist (id ids) (puthash id t teams4e--member-inflight))
+(defun teams4e--addition-p (message)
+  "Return non-nil for a membership addition with affected identities."
+  (and (teams4e--dig message 'eventDetail 'members)
+       (not (teams4e--get message 'deletedDateTime))
+       (equal (teams4e--event-detail-type message) "membersAdded")))
+
+(defun teams4e--missing-added-ids (message names)
+  "Return IDs of added people in MESSAGE not yet resolved by NAMES."
+  (cl-loop for member in (teams4e--payload-list (teams4e--dig message 'eventDetail 'members))
+           for id = (teams4e--event-member-id member)
+           when (and id (not (teams4e--event-member-name member names)))
+           collect id))
+
+(defun teams4e--addition-key (message)
+  "Identify an addition even in a compact preview without a message ID."
+  (or (teams4e--get message 'id)
+      (teams4e--get message 'createdDateTime)
+      (mapcar #'teams4e--event-member-id
+              (teams4e--payload-list (teams4e--dig message 'eventDetail 'members)))))
+
+(defun teams4e--refresh-member-notices (id members)
+  "Redraw only if MEMBERS can identify someone in the current reader for ID."
+  (when-let ((reader (get-buffer teams4e--read-buffer-name)))
+    (with-current-buffer reader
+      (when (and (derived-mode-p 'teams4e-chat-mode)
+                 (equal id (teams4e--chat-id teams4e--chat))
+                 teams4e--missing-added-members
+                 (seq-some (lambda (member)
+                             (member (teams4e--get member 'userId)
+                                     teams4e--missing-added-members))
+                           members))
+        (if (teams4e--hidden-managed-reader-p)
+            (setq teams4e--render-on-return t)
+          (let ((status header-line-format))
+            (teams4e--render-chat t)
+            (setq header-line-format status)))))))
+
+(defun teams4e--enrich-members (chats &optional reader-addition)
+  "Batch roster lookups for unnamed CHATS and unresolved additions.
+READER-ADDITION identifies the newest addition when called for one open chat."
+  (let ((remaining (if teams4e-offline-mode 0 teams4e-member-enrichment-limit))
+        ids)
+    (while (and chats (> remaining 0))
+      (let* ((chat (pop chats))
+             (id (teams4e--chat-id chat))
+             (topic (teams4e--get chat 'topic))
+             (preview (teams4e--get chat 'lastMessagePreview))
+             (addition (or reader-addition
+                           (and (teams4e--addition-p preview)
+                                (teams4e--missing-added-ids
+                                 preview (teams4e--reactor-index (list preview) chat))
+                                (teams4e--addition-key preview)))))
+        (when (and id (not (gethash id teams4e--member-inflight))
+                   (if addition
+                       (not (equal addition (gethash id teams4e--member-event-checks)))
+                     (and (not (gethash id teams4e--member-cache))
+                          (or (not (stringp topic)) (string-blank-p topic)))))
+          (when addition (puthash id addition teams4e--member-event-checks))
+          (puthash id t teams4e--member-inflight)
+          (push id ids)
+          (cl-decf remaining))))
+    (when ids
+      (setq ids (nreverse ids))
       (let ((args
              (append
               (list "teams" "chat" "member" "batch"
@@ -2366,11 +2444,11 @@ Return non-nil when a linked reader exists, even when it already matches."
            (dolist (record (teams4e--payload-list payload))
              (let ((id (teams4e--get record 'chatId)))
                (when id
-                 (remhash id teams4e--member-inflight)
                  (when (teams4e--get record 'membersLoaded)
                    (let ((members (teams4e--get record 'members)))
                      (puthash id (or members teams4e--no-members)
-                              teams4e--member-cache))))))
+                              teams4e--member-cache)
+                     (teams4e--refresh-member-notices id members))))))
            (dolist (id ids) (remhash id teams4e--member-inflight))
            (teams4e--schedule-visible-recent-refresh))
          (lambda (_status _detail)
@@ -3254,13 +3332,16 @@ omitting the newest exchange.  Filter creation dates after the newest page."
          messages)))))
 
 (defun teams4e--reactor-index (messages &optional chat)
-  "Index names already available in MESSAGES and CHAT for this render."
+  "Index names from MESSAGES and CHAT for reactions and membership events."
   (let ((names (make-hash-table :test #'equal)))
     (cl-labels ((remember (person id-key)
                   (let ((id (teams4e--get person id-key))
                         (name (teams4e--get person 'displayName)))
-                    (when (and (stringp id) (stringp name) (not (string-blank-p name)))
-                      (puthash id name names)))))
+                    (when (stringp id)
+                      (if (and (stringp name) (not (string-blank-p name)))
+                          (puthash id name names)
+                        (when-let ((email (teams4e--get person 'email)))
+                          (unless (gethash id names) (puthash id email names))))))))
       (dolist (msg messages)
         (remember (teams4e--dig msg 'from 'user) 'id))
       (when chat
@@ -3962,7 +4043,7 @@ Do not infer mentions from arbitrary names or @ characters."
          (sender (teams4e--message-sender message))
          (created (teams4e--get message 'createdDateTime))
          (body (if rich (teams4e--message-markdown-body message t)
-                 (teams4e--message-body message)))
+                 (teams4e--message-body message reactor-names)))
          (images (teams4e--message-images message))
          (reactions (when (teams4e--get message 'reactions)
                       (teams4e--reaction-summary
@@ -4539,7 +4620,8 @@ PRESERVE-POSITION suppresses following the latest boundary when reordering."
                    (teams4e--reader-at-latest-p))))
          (message-id teams4e--pending-message-id)
          (reactor-names (teams4e--reactor-index teams4e--messages teams4e--chat))
-         last-day)
+         latest-addition last-day)
+    (setq teams4e--missing-added-members nil)
     (teams4e--cancel-image-loads)
     (erase-buffer)
     (insert (propertize (teams4e--chat-label teams4e--chat)
@@ -4562,6 +4644,13 @@ PRESERVE-POSITION suppresses following the latest boundary when reordering."
             (unless (equal day last-day)
               (setq last-day day)
               (teams4e--insert-day-separator created))
+            (when (teams4e--addition-p message)
+              (when (or (not latest-addition)
+                        (not (eq (teams4e--effective-message-order) 'newest-first)))
+                (setq latest-addition message))
+              (setq teams4e--missing-added-members
+                    (nconc (teams4e--missing-added-ids message reactor-names)
+                           teams4e--missing-added-members)))
             (teams4e--insert-message message reactor-names)))
       (insert (propertize "No messages in the selected time window.\n" 'face 'shadow)))
     (setq teams4e--pending-message-id nil)
@@ -4578,7 +4667,10 @@ PRESERVE-POSITION suppresses following the latest boundary when reordering."
           header-line-format (teams4e--chat-header))
     (teams4e--record-performance
      "Transcript render" (* 1000.0 (- (float-time) started))
-     :transport "emacs" :items (length teams4e--messages))))
+     :transport "emacs" :items (length teams4e--messages))
+    (when (and teams4e--missing-added-members (derived-mode-p 'teams4e-chat-mode))
+      (teams4e--enrich-members (list teams4e--chat)
+                               (teams4e--addition-key latest-addition)))))
 
 (define-derived-mode teams4e-read-mode special-mode "Teams-Read"
   "Base mode for the singleton mu4e-style Teams message reader."
@@ -5888,9 +5980,10 @@ When COMMAND is nil, delegate to `browse-url'."
              (replace-regexp-in-string "\n\\{3,\\}" "\n\n" markdown))))
       (error (teams4e--html-to-text html)))))
 
-(defun teams4e--message-markdown-body (message &optional omit-images)
+(defun teams4e--message-markdown-body (message &optional omit-images names)
   "Return MESSAGE's body as Markdown.
 
+NAMES resolves members in system events.
 When OMIT-IMAGES is non-nil, leave image rendering to Teams4e's authenticated
 image downloader."
   (let ((teams4e--omit-markdown-images omit-images)
@@ -5898,19 +5991,19 @@ image downloader."
     (cond
      ((teams4e--get message 'deletedDateTime) "*[Deleted message]*")
      ((teams4e--system-event-p message)
-      (format "*%s*" (teams4e--event-summary message)))
+      (format "*%s*" (teams4e--event-summary message names)))
      ((and (stringp content) (not (string-empty-p content)))
       (teams4e--html-to-markdown content))
      ((teams4e--get message 'subject))
      ((teams4e--get message 'summary))
      (t ""))))
 
-(defun teams4e--message-markdown (message)
-  "Return one complete Teams MESSAGE as Markdown."
+(defun teams4e--message-markdown (message &optional names)
+  "Return one complete Teams MESSAGE as Markdown with event member NAMES."
   (let* ((teams4e--export-message message)
          (sender (teams4e--message-sender message))
          (created (teams4e--get message 'createdDateTime))
-         (body (teams4e--message-markdown-body message))
+         (body (teams4e--message-markdown-body message nil names))
          (reference (teams4e--message-reference-text message))
          (reactions (teams4e--reaction-summary message))
          attachments)
@@ -5958,6 +6051,9 @@ HISTORY labels verified full-chat pagination or an explicitly bounded snapshot."
   (let* ((title (teams4e--chat-label chat))
          (url (teams4e--get chat 'webUrl))
          (normalized (teams4e--normalize-messages messages))
+         (names (when (seq-some (lambda (msg) (teams4e--dig msg 'eventDetail 'members))
+                                normalized)
+                  (teams4e--reactor-index normalized chat)))
          (oldest
           (or (teams4e--get history 'oldestDateTime)
               (teams4e--get (car normalized) 'createdDateTime)))
@@ -6000,7 +6096,7 @@ HISTORY labels verified full-chat pagination or an explicitly bounded snapshot."
                           (format "## %s - %s\n\n"
                                   (or day "Date unavailable")
                                   (teams4e--day-heading created)))))
-          (concat heading (teams4e--message-markdown message))))
+          (concat heading (teams4e--message-markdown message names))))
       normalized
       ""))))
 
