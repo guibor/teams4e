@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep full invitation text across calendar refreshes when the event version
+  matches. Reload one invitation with `g` in its reader. Protect RSVP results
+  against older reads and navigation within the same date range.
+
 - Show existing conflicts while drafting or editing. On a shared grid cell,
   select the event directly with `a` or `r`. Avoid writing grid titles to
   the message log. Use the current pane for availability, including short frames.

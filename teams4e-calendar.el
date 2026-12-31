@@ -105,6 +105,7 @@ The URL is appended as one argument.  No background-tab guarantee is possible."
 (defvar-local teams4e-calendar--show-declined nil)
 (defvar-local teams4e-calendar--loaded-key nil)
 (defvar-local teams4e-calendar--request nil)
+(defvar-local teams4e-calendar--request-key nil)
 (defvar-local teams4e-calendar--generation 0)
 (defvar-local teams4e-calendar--error nil)
 (defvar-local teams4e-calendar--loading nil)
@@ -1217,9 +1218,10 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
         (setq teams4e-calendar--focus nil teams4e-calendar--focus-day-heading nil)))
     (run-hooks 'teams4e-calendar--after-render-hook)))
 
-(defun teams4e-calendar--cancel ()
-  "Cancel any request owned by this buffer."
-  (cl-incf teams4e-calendar--generation)
+(defun teams4e-calendar--cancel (&optional for-write)
+  "Cancel a range read.  FOR-WRITE keeps the selected event context valid."
+  (unless for-write (cl-incf teams4e-calendar--generation))
+  (setq teams4e-calendar--request-key nil teams4e-calendar--loading nil)
   (teams4e--cancel-process teams4e-calendar--request)
   (setq teams4e-calendar--request nil))
 
@@ -1255,10 +1257,28 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                       (and (not (time-less-p now (car range))) (time-less-p now (cadr range)))))
                (teams4e-calendar--render)))))))
 
+(defun teams4e-calendar--snapshot (key events)
+  "Retain full invitation bodies only for unchanged versions in KEY."
+  (if (not (equal key teams4e-calendar--loaded-key)) events
+    (let ((bodies (make-hash-table :test #'equal)))
+      (dolist (event teams4e-calendar--events)
+        (when-let ((version (teams4e--get event 'changeKey))
+                   (body (assq 'body event)))
+          (puthash (cons (teams4e--get event 'id) version) body bodies)))
+      (mapcar
+       (lambda (event)
+         (let ((body (gethash (cons (teams4e--get event 'id) (teams4e--get event 'changeKey))
+                              bodies)))
+           (if (and body (not (assq 'body event))) (cons body event) event)))
+       events))))
+
 (defun teams4e-calendar-refresh (&optional background)
   "Fetch the displayed range only.  BACKGROUND keeps the last view on screen."
   (interactive)
   (teams4e--require-online)
+  (when (and teams4e-calendar--pending-writes
+             (equal (teams4e-calendar--key) teams4e-calendar--loaded-key))
+    (user-error "A calendar change is still being saved; refresh after confirmation"))
   (teams4e-calendar--cancel)
   ;; Roll a previous day's live agenda forward, never an explicitly browsed date.
   (when (and background teams4e-calendar--loaded-at
@@ -1278,7 +1298,8 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
          (args (append (list "teams" "calendar" "view"
                              "--start" (nth 1 key) "--end" (nth 2 key))
                        (when (car key) (list "--calendarId" (car key))))))
-    (setq teams4e-calendar--error nil teams4e-calendar--loading t
+    (setq teams4e-calendar--loading t
+          teams4e-calendar--request-key key
           teams4e-calendar--attempted-at (current-time))
     (if (and background (equal key teams4e-calendar--loaded-key))
         (force-mode-line-update)
@@ -1289,28 +1310,32 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
            (lambda (payload)
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
-                 (when (= generation teams4e-calendar--generation)
+                 (when (and (= generation teams4e-calendar--generation)
+                            (equal key teams4e-calendar--request-key))
                    (let ((complete (eq t (teams4e--get payload 'complete))))
                      ;; A failed second page must not erase the rest of a known week.
                      (when (or complete (not (equal key teams4e-calendar--loaded-key))
                                (null teams4e-calendar--events))
-                       (setq teams4e-calendar--events (teams4e--get payload 'events)))
+                       (setq teams4e-calendar--events
+                             (teams4e-calendar--snapshot key (teams4e--get payload 'events))))
                      (setq teams4e-calendar--loaded-at (when complete (current-time))
-                         teams4e-calendar--loaded-key key
-                         teams4e-calendar--request nil
-                         teams4e-calendar--loading nil
-                         teams4e-calendar--error
-                         (unless complete
-                           (concat "Incomplete calendar; events may be stale. "
-                                   (or (teams4e--get payload 'error) "Refresh with g.")))))
+                           teams4e-calendar--loaded-key key
+                           teams4e-calendar--request nil teams4e-calendar--request-key nil
+                           teams4e-calendar--loading nil
+                           teams4e-calendar--error
+                           (unless complete
+                             (concat "Incomplete calendar; events may be stale. "
+                                     (or (teams4e--get payload 'error) "Refresh with g.")))))
                    (teams4e-calendar--render)
-                   (teams4e-calendar--refresh-reader buffer)))))
+                   (teams4e-calendar--refresh-reader buffer t)))))
            (lambda (status detail)
-             (teams4e--report-error args status detail background)
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
-                 (when (= generation teams4e-calendar--generation)
-                   (setq teams4e-calendar--request nil teams4e-calendar--loading nil
+                 (when (and (= generation teams4e-calendar--generation)
+                            (equal key teams4e-calendar--request-key))
+                   (teams4e--report-error args status detail background)
+                   (setq teams4e-calendar--request nil teams4e-calendar--request-key nil
+                         teams4e-calendar--loading nil
                          teams4e-calendar--error
                          (format "Calendar unavailable: %s" (or detail status "request failed")))
                    (teams4e-calendar--render)))))))))
@@ -1319,12 +1344,14 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
   "Reuse the loaded range or request the newly selected one."
   (when (eq teams4e-calendar--view 'week)
     (setq teams4e-calendar--week-anchor (car (teams4e-calendar--range))))
-  (if (equal (teams4e-calendar--key) teams4e-calendar--loaded-key)
-      (progn
-        (teams4e-calendar--cancel)
-        (setq teams4e-calendar--loading nil)
-        (teams4e-calendar--render))
-    (teams4e-calendar-refresh)))
+  (let ((key (teams4e-calendar--key)))
+    (cond
+     ((and teams4e-calendar--loading (equal key teams4e-calendar--request-key))
+      (teams4e-calendar--render))
+     ((equal key teams4e-calendar--loaded-key)
+      (when teams4e-calendar--loading (teams4e-calendar--cancel))
+      (teams4e-calendar--render))
+     (t (teams4e-calendar-refresh)))))
 
 (defun teams4e-calendar-set-view (view)
   "Display a day, week or month agenda VIEW."
@@ -1606,15 +1633,23 @@ Stay put at the boundary."
         (insert (or body (teams4e--get event 'bodyPreview) ""))))
     (goto-char (point-min))))
 
-(defun teams4e-calendar--refresh-reader (owner)
+(defun teams4e-calendar--refresh-reader (owner &optional fetch-missing)
   "Redraw the singleton reader when it refers to OWNER's current snapshot."
   (when-let ((reader (get-buffer teams4e-calendar--detail-name)))
     (with-current-buffer reader
       (when (eq teams4e-calendar--owner owner)
-        (if (ignore-errors (teams4e-calendar--context))
-            (let ((position (point)))
-              (teams4e-calendar--render-detail)
-              (goto-char (min position (point-max))))
+        (if-let ((event (ignore-errors (cadr (teams4e-calendar--context)))))
+            (let ((position (point)) (windows (get-buffer-window-list reader nil t)))
+              (let ((starts (mapcar #'window-start windows)))
+                (teams4e-calendar--render-detail)
+                (goto-char (min position (point-max)))
+                (cl-mapc (lambda (window start)
+                           (set-window-start window (min start (point-max)) t))
+                         windows starts))
+              (when (and fetch-missing (get-buffer-window reader 'visible)
+                         (not (or teams4e-offline-mode (assq 'body event)
+                                  (buffer-local-value 'teams4e-calendar--error owner))))
+                (teams4e-calendar-refresh-invitation)))
           (let ((inhibit-read-only t))
             (erase-buffer)
             (insert "This event is no longer in the current calendar range.\n")))))))
@@ -1624,27 +1659,41 @@ Stay put at the boundary."
   (interactive)
   (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
                (id (teams4e--get event 'id))
-               (buffer (get-buffer-create teams4e-calendar--detail-name))
-               (generation (buffer-local-value 'teams4e-calendar--generation owner)))
+               (buffer (get-buffer-create teams4e-calendar--detail-name)))
     (with-current-buffer buffer
       (teams4e-calendar-event-mode)
       (setq teams4e-calendar--owner owner teams4e-calendar--event-id id)
       (teams4e-calendar--render-detail))
     (pop-to-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)))
     (unless (or (assq 'body event) teams4e-offline-mode)
-      (teams4e--run-json
-       (list "teams" "calendar" "event" "get" "--eventId" id)
-       (lambda (payload)
-         (when (and (buffer-live-p owner) (equal id (teams4e--get payload 'id))
-                    (= generation (buffer-local-value 'teams4e-calendar--generation owner)))
-           ;; Do not overwrite a newer RSVP or edit with a late detail response.
-           (when (memq event (buffer-local-value 'teams4e-calendar--events owner))
-             (with-current-buffer owner (teams4e-calendar--replace-event payload))
-             (when (and (buffer-live-p buffer)
-                        (equal id (buffer-local-value 'teams4e-calendar--event-id buffer)))
-               (teams4e-calendar--refresh-reader owner)))))
-       (lambda (_status detail)
-         (message "Calendar details unavailable: %s" (or detail "request failed")))))))
+      (with-current-buffer buffer (teams4e-calendar-refresh-invitation)))))
+
+(defun teams4e-calendar-refresh-invitation ()
+  "Reload the current invitation without loading the rest of the calendar."
+  (interactive)
+  (teams4e--require-online)
+  (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
+               (id (teams4e--get event 'id))
+               (generation (buffer-local-value 'teams4e-calendar--generation owner)))
+    (when (member id (buffer-local-value 'teams4e-calendar--pending-writes owner))
+      (user-error "This invitation is still being updated"))
+    (teams4e--run-json
+     (list "teams" "calendar" "event" "get" "--eventId" id)
+     (lambda (payload)
+       (when (and (buffer-live-p owner) (equal id (teams4e--get payload 'id)))
+         (with-current-buffer owner
+           ;; A late read cannot overwrite an intervening RSVP or edit.
+           (when (and (= generation teams4e-calendar--generation)
+                      (memq event teams4e-calendar--events)
+                      (not (member id teams4e-calendar--pending-writes)))
+             (teams4e-calendar--replace-event payload)
+             (unless (equal (teams4e--get event 'changeKey) (teams4e--get payload 'changeKey))
+               (teams4e-calendar--render))
+             (when-let ((reader (get-buffer teams4e-calendar--detail-name)))
+               (when (equal id (buffer-local-value 'teams4e-calendar--event-id reader))
+                 (teams4e-calendar--refresh-reader owner)))))))
+     (lambda (_status detail)
+       (message "Calendar details unavailable: %s" (or detail "request failed"))))))
 
 (defcustom teams4e-calendar-outlook-app-function #'teams4e-calendar--mac-outlook
   "Function to open the desktop Outlook app.
@@ -1804,6 +1853,11 @@ Short meeting links without a thread ID cannot be resolved locally."
     (with-current-buffer owner
       (when (member id teams4e-calendar--pending-writes)
         (user-error "An update is already pending for this event"))
+      (when (and teams4e-calendar--loading
+                 (equal teams4e-calendar--request-key teams4e-calendar--loaded-key))
+        ;; A list read started before this write could restore the old RSVP.
+        (teams4e-calendar--cancel t)
+        (teams4e-calendar--render))
       (push id teams4e-calendar--pending-writes)))
   (cl-labels ((finish ()
                 (when (buffer-live-p owner)
@@ -1842,6 +1896,10 @@ Follow opens Outlook for manual completion and never sends an RSVP."
        (let ((comment (read-string (if (equal response "accepted")
                                        "Note (empty: accept without notifying): "
                                      "Note to organizer: "))))
+         (unless (and (buffer-live-p owner)
+                      (= generation (buffer-local-value 'teams4e-calendar--generation owner))
+                      (equal (list owner event) (teams4e-calendar--context)))
+           (user-error "Invitation changed; review it before responding"))
          (teams4e-calendar--write
           owner (teams4e--get event 'id)
           (list "teams" "meeting" "respond" "--eventId" (teams4e--get event 'id)
@@ -2227,12 +2285,15 @@ Read the public mode map so user customizations remain authoritative."
   (setq-local word-wrap t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
-      (dolist (key '("f" "?" "a" "r" "A" "C" "T" "v" "o" "O" "e" "q" "p"))
+      (dolist (key '("f" "?" "a" "r" "A" "C" "T" "v" "o" "O" "e" "q" "p" "g"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-event-mode-map (kbd key)))))))
 
 ;; Extend a reader map already loaded before this command was available.
-(define-key teams4e-calendar-event-mode-map (kbd "p") #'teams4e-calendar-toggle-guests)
+(when (memq (lookup-key teams4e-calendar-event-mode-map (kbd "p")) '(nil previous-line))
+  (define-key teams4e-calendar-event-mode-map (kbd "p") #'teams4e-calendar-toggle-guests))
+(when (memq (lookup-key teams4e-calendar-event-mode-map (kbd "g")) '(nil revert-buffer))
+  (define-key teams4e-calendar-event-mode-map (kbd "g") #'teams4e-calendar-refresh-invitation))
 (dolist (map (list teams4e-calendar-mode-map teams4e-calendar-event-mode-map))
   (unless (lookup-key map (kbd "e"))
     (define-key map (kbd "e") #'teams4e-calendar-edit))

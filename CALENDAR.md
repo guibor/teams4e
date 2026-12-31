@@ -71,7 +71,7 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `v` | Join a Teams meeting in the desktop client by default |
 | `o` / `O` | Open Outlook desktop / Outlook on the web |
 | `C` | Org capture: title, link, time, location, and event ID |
-| `g` | Refresh the displayed range |
+| `g` | Refresh the displayed range, or just the open invitation in its reader |
 | `q` | Quit the current pane |
 
 ### Planning Views
@@ -427,7 +427,9 @@ Reopening `teams4e-calendar` resumes the buffer. A visible or reopened agenda
 refreshes in the background when the data is five minutes old by default.
 Set `teams4e-calendar-refresh-interval` to nil for manual refresh only, or to
 a number of seconds (minimum 60). A partial refresh keeps the existing week
-visible with a warning, without claiming that any slot is free. Use `g` or a
+visible with a warning, without claiming that any slot is free. Unchanged
+invitation versions keep their full text. A changed invitation reloads its
+details if its reader is visible. Use `g` in the agenda or a
 prefix argument to refresh. Filtering is entirely local. Visiting a different date
 range replaces the single loaded snapshot. This is not a persistent offline
 calendar database: an existing buffer remains readable offline, but a new range
