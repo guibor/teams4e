@@ -399,6 +399,13 @@ customize `teams4e-meeting-show-calendar-context` to change the default. `q` in
 the pane returns focus to the picker; `q` in the picker restores the original
 layout. `b` retains the full calendar-block sheet.
 
+When names would run off the edge of the window, the time picker shows a
+count such as `5/7` and lists the people who are busy or unconfirmed. The selected
+time still shows the details. Press `M` to switch between counts and a column per
+person; `C-u M` restores automatic sizing. `j` and `k` reuse the rows on screen.
+In ranked views, `w` cycles from workdays to the same hours every day, then all
+hours. Draft invitations switch between workdays and all hours.
+
 Shared subjects and locations come from documented
 [getSchedule sharing rules](https://learn.microsoft.com/en-us/graph/outlook-get-free-busy-schedule#event-data-returned).
 Your own default-calendar details additionally use
@@ -647,11 +654,11 @@ synchronization problem this implementation deliberately avoids.
 ## Current Boundaries
 
 - One selected calendar at a time; no merged multi-account calendar.
-- No background calendar polling or persistent offline event cache.
-- General editing, recurrence rules, all-day moves, deletion of personal
-  appointments and changing existing attendee lists remain in Outlook.
-  Native actions include creating timed invitations, cancelling one organized
-  meeting, RSVP, proposals, moving a timed occurrence, join/chat, and capture.
+- Refresh runs only while the calendar is visible. There is no persistent
+  offline event cache.
+- Edit individual timed occurrences you organize with `e`. Use `a x` to cancel
+  one meeting or delete one personal appointment. Recurrence rules, all-day
+  moves, and changing existing attendee lists still require Outlook.
 - No automatic export to Org Agenda or modification of Org task files.
 - Validation uses unit tests and an isolated synthetic tenant, not an actual
   company account. Real tenant permissions and policy still need a user check.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fit the time picker to split windows. Switch between counts and individual
+  columns with `M`. Move through the displayed slots without recomputing the
+  full week. Treat missing participants as unknown, not free.
+
 - Rank only future alternatives when moving a meeting. Both best and nearest
   times respect configured workdays and the whole duration in work mode.
   Label all-day events in the grid and stop offering elapsed openings.

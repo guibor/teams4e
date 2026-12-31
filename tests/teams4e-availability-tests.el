@@ -42,6 +42,47 @@
                    (get-text-property (point) 'teams4e-availability-id)))
     (should (string-match-p "09:30 - 10:15" (thing-at-point 'line t)))))
 
+(ert-deftest teams4e-availability-rows-update-in-place-and-fit-a-split-pane ()
+  (teams4e-test-with-availability
+    (cl-letf (((symbol-function 'teams4e-availability--picker-width) (lambda () 68)))
+      (teams4e-availability-next-day)
+      (should (string-match-p "Free +People +Conflicts" (buffer-string)))
+      (should (string-match-p "2/2 +None" (thing-at-point 'line t)))
+      (let ((first teams4e-availability--selected-id))
+        (cl-letf (((symbol-function 'teams4e-availability--suggestions)
+                   (lambda () (ert-fail "Moving should not rerank slots"))))
+          (dotimes (_ 3)
+            (teams4e-availability-next)
+            (should (string-match-p "1/2 +Ada Lovelace: Busy" (thing-at-point 'line t)))
+            (should (string-match-p "Ada Lovelace - Busy" (buffer-string)))
+            (should (equal teams4e-availability--selected-id
+                           (get-text-property (point) 'teams4e-availability-id)))
+            (should (equal teams4e-availability--selected-id
+                           (teams4e-availability--slot-id
+                            (teams4e-availability--selected-suggestion))))
+            (teams4e-availability-previous)
+            (should (equal first teams4e-availability--selected-id))
+            (should-not (string-match-p "Ada Lovelace - Busy" (buffer-string)))
+            (should (= 2 (seq-count (lambda (ov) (overlay-get ov 'teams4e-slot-selection))
+                                    (overlays-in (point-min) (point-max)))))))
+        (should (eq (key-binding (kbd "M")) #'teams4e-availability-toggle-matrix))
+        (teams4e-availability-toggle-matrix)
+        (should (string-match-p "You +Ada Lovelace +Conflicts" (buffer-string)))
+        (should (equal first (get-text-property (point) 'teams4e-availability-id)))
+        (teams4e-availability-toggle-matrix t)
+        (should (string-match-p "Free +People +Conflicts" (buffer-string)))))))
+
+(ert-deftest teams4e-availability-missing-participants-or-failed-reload-is-not-free ()
+  (teams4e-test-with-availability
+    (setf (alist-get 'participants teams4e-availability--payload) nil)
+    (teams4e-availability--render)
+    (should-not (string-match-p "Everyone is available" (buffer-string)))
+    (should (string-match-p "availability is unknown" (buffer-string)))
+    (setq teams4e-availability--error "Schedule unavailable")
+    (teams4e-availability--render)
+    (should-not teams4e-availability--row-ids)
+    (should-error (teams4e-availability-next) :type 'user-error)))
+
 (ert-deftest teams4e-availability-day-navigation-is-local-and-reversible ()
   (teams4e-test-with-availability
     (cl-letf (((symbol-function 'teams4e--run-json)
@@ -113,6 +154,10 @@
                                 (teams4e-availability--suggestions))))
             (should (equal (sort times #'string-lessp)
                            '("0 09:30" "0 10:00" "2 09:00" "2 09:30" "2 10:00")))))
+        (let ((teams4e-availability--activity-domain 'personal)
+              (teams4e-availability--view 'proximity))
+          ;; Same daytime window, including the Monday off, except the original slot.
+          (should (= 7 (length (teams4e-availability--suggestions)))))
         (let* ((teams4e-availability--activity-domain 'unrestricted)
                (teams4e-availability--view 'proximity)
                (slots (teams4e-availability--suggestions)))

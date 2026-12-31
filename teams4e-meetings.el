@@ -52,6 +52,8 @@
 (defvar-local teams4e-availability--day nil)
 (defvar-local teams4e-availability--selected-id nil)
 (defvar-local teams4e-availability--row-ids nil)
+(defvar-local teams4e-availability--table-layout nil
+  "Explicit `matrix' or `summary' layout, or nil to fit the picker pane.")
 (defvar-local teams4e-availability--request nil)
 (defvar-local teams4e-availability--window-configuration nil)
 (defvar-local teams4e-availability--origin-frame nil)
@@ -194,9 +196,8 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
                                         (nth 3 parts) (nth 4 parts) (nth 5 parts)))
                     (finish (encode-time 0 0 (cdr teams4e-calendar-work-hours)
                                          (nth 3 parts) (nth 4 parts) (nth 5 parts))))
-               (if (eq teams4e-availability--activity-domain 'personal)
-                   (or (not work) (not (time-less-p begin end)) (not (time-less-p start finish)))
-                 (and work (not (time-less-p start begin)) (not (time-less-p finish end)))))))))
+               (and (or work (eq teams4e-availability--activity-domain 'personal))
+                    (not (time-less-p start begin)) (not (time-less-p finish end))))))))
 
 (defun teams4e-availability--continuous-slots ()
   "Derive consecutive duration-preserving slots from the loaded schedules."
@@ -635,8 +636,10 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
                         "; ")))
                   (insert ": calendar details withheld or unavailable"))
                 (insert "\n"))))
-        (insert (propertize "Everyone is available for this slot.\n"
-                            'face 'teams4e-availability-free)))
+        (insert (if (teams4e-availability--participants)
+                    (propertize "Everyone is available for this slot.\n"
+                                'face 'teams4e-availability-free)
+                  (propertize "Participant availability is unknown.\n" 'face 'shadow))))
       (when (and (stringp reason) (not (string-empty-p reason)))
         (insert (propertize (format "Outlook: %s\n" reason) 'face 'shadow)))
       (insert "\n"))))
@@ -649,11 +652,54 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
                      (truncate-string-to-width label width nil nil "..."))
              'face (teams4e-availability--status-face status)))))
 
+(defun teams4e-availability--picker-width ()
+  "Estimate usable text columns, including a companion about to open."
+  (let* ((pane (get-buffer-window (current-buffer)))
+         (width (window-body-width pane)))
+    (if (and pane teams4e-availability--show-context
+             (not (get-buffer-window teams4e-availability--context-name))
+             (>= (window-total-width pane) 140))
+        (floor (* 0.6 width)) width)))
+
+(defun teams4e-availability--summary-p (width)
+  "Prefer a summary when the participant columns would be cut off at WIDTH."
+  (pcase teams4e-availability--table-layout
+    ('summary t) ('matrix nil)
+    (_ (> (+ 54 (* 16 (length (teams4e-availability--participants)))) width))))
+
+(defun teams4e-availability-toggle-matrix (&optional auto)
+  "Toggle free counts and full per-person columns. With prefix AUTO, fit the pane."
+  (interactive "P")
+  (setq teams4e-availability--table-layout
+        (unless auto
+          (if (teams4e-availability--summary-p (teams4e-availability--picker-width))
+              'matrix 'summary)))
+  (teams4e-availability--render))
+
+(defun teams4e-availability--selection-details (suggestion)
+  "Mark the variable-height details area for a local selection update."
+  (let ((start (point))
+        (fill-column (max 32 (- (teams4e-availability--picker-width) 2)))
+        (fill-prefix "  "))
+    (teams4e-availability--insert-suggestion-details suggestion)
+    ;; The table deliberately truncates lines. Wrap only the prose above it.
+    (save-excursion
+      (while (> (line-beginning-position) start)
+        (forward-line -1)
+        (end-of-line)
+        (when (> (current-column) fill-column)
+          (let ((beg (line-beginning-position)))
+            (fill-region-as-paragraph beg (point))
+            (goto-char beg)))))
+    (put-text-property start (point) 'teams4e-selection-details t)))
+
 (defun teams4e-availability--insert-suggestions ()
   "Insert the participant matrix in the current ordering."
   (let* ((suggestions (teams4e-availability--suggestions))
          (participants (teams4e-availability--participants))
-         (time-width (apply #'max 17
+         (width (teams4e-availability--picker-width))
+         (summary (teams4e-availability--summary-p width))
+         (time-width (apply #'max 13
                             (mapcar
                              (lambda (item)
                                (string-width
@@ -687,21 +733,23 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
               (and first (teams4e-availability--slot-id first)))))
     (when (eq teams4e-availability--view 'timeline)
       (teams4e-reschedule--insert-day-map))
-    (teams4e-availability--insert-suggestion-details
+    (teams4e-availability--selection-details
      (seq-find (lambda (item)
                  (equal teams4e-availability--selected-id
                         (teams4e-availability--slot-id item)))
                suggestions))
     (insert "  ")
     (teams4e-availability--insert-cell "Time" time-width 'bold)
-    (teams4e-availability--insert-cell "Free" 6 'bold)
-    (dolist (participant participants)
-      (teams4e-availability--insert-cell
-       (teams4e-availability--participant-name participant)
-       participant-width 'bold))
+    (teams4e-availability--insert-cell "Free" 5 'bold)
+    (if summary
+        (teams4e-availability--insert-cell "People" 7 'bold)
+      (dolist (participant participants)
+        (teams4e-availability--insert-cell
+         (teams4e-availability--participant-name participant)
+         participant-width 'bold)))
     (insert (propertize "Conflicts / unknown\n" 'face 'bold))
-    (insert (make-string (+ time-width 14 (* (+ participant-width 2)
-                                            (length participants))) ?-)
+    (insert (make-string (if summary (max 1 (- width 3))
+                           (+ time-width 13 (* (+ participant-width 2) (length participants)))) ?-)
             "\n")
     (setq teams4e-availability--row-ids nil)
     (dolist (suggestion suggestions)
@@ -711,29 +759,41 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
              (start (point))
              blocking)
         (push id teams4e-availability--row-ids)
-        (insert (if (equal id teams4e-availability--selected-id) "> " "  "))
+        (insert "  ")
         (teams4e-availability--insert-cell
          (teams4e-availability--time-label slot) time-width)
         (teams4e-availability--insert-cell
-         (format "%d%%" confidence) 6
+         (format "%d%%" confidence) 5
          (teams4e-availability--confidence-face confidence))
         (dolist (participant participants)
           (let ((status (teams4e-availability--suggestion-status
                          suggestion participant)))
             (when (teams4e-availability--blocking-status-p status)
-              (push (teams4e-availability--participant-name participant) blocking))
-            (teams4e-availability--insert-cell
-             (teams4e-availability--status-name status) participant-width
-             (teams4e-availability--status-face status))))
-        (insert (if blocking (string-join (nreverse blocking) ", ") "None") "\n")
+              (let ((name (teams4e-availability--participant-name participant)))
+                (push (if summary
+                          (concat name ": " (propertize (teams4e-availability--status-name status)
+                                                        'face (teams4e-availability--status-face status)))
+                        name) blocking)))
+            (unless summary
+              (teams4e-availability--insert-cell
+               (teams4e-availability--status-name status) participant-width
+               (teams4e-availability--status-face status)))))
+        (when summary
+          (teams4e-availability--insert-cell
+           (format "%d/%d" (- (length participants) (length blocking)) (length participants)) 7))
+        (let ((names (cond (blocking (string-join (nreverse blocking) ", "))
+                           (participants (propertize "None" 'face 'shadow))
+                           (t (propertize "Unknown" 'face 'shadow)))))
+          (insert (if summary
+                      (propertize (truncate-string-to-width names (max 6 (- width (current-column) 2))
+                                                            nil nil "...")
+                                  'help-echo names)
+                    names) "\n"))
         (add-text-properties
          start (point)
          (list 'teams4e-availability-id id
                'teams4e-availability-record suggestion
-               'mouse-face 'highlight))
-        (when (equal id teams4e-availability--selected-id)
-          (add-face-text-property start (1- (point))
-                                  'teams4e-availability-selected t))))
+               'mouse-face 'highlight))))
     (unless suggestions
       (insert "No slots in this loaded day/range. Choose another day or range.\n"))
     (setq teams4e-availability--row-ids
@@ -890,7 +950,17 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
       (setq position (next-single-property-change
                       position 'teams4e-availability-id nil (point-max))))
     (goto-char (if (< position (point-max)) position (point-min)))
-    (beginning-of-line)))
+    (beginning-of-line)
+    (remove-overlays (point-min) (point-max) 'teams4e-slot-selection t)
+    (when (and (get-text-property (point) 'teams4e-availability-id)
+               (not (eq teams4e-availability--view 'blocks)))
+      (let ((row (make-overlay (point) (line-end-position)))
+            (arrow (make-overlay (point) (1+ (point)))))
+        (dolist (ov (list row arrow))
+          (overlay-put ov 'evaporate t)
+          (overlay-put ov 'teams4e-slot-selection t))
+        (overlay-put row 'face 'teams4e-availability-selected)
+        (overlay-put arrow 'display ">")))))
 
 (defun teams4e-availability--insert-day-context (suggestion &optional destination)
   "Insert SUGGESTION's day and conflicts into DESTINATION or the current buffer."
@@ -1002,7 +1072,8 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
   "Toggle the selected day's own and shared calendar details."
   (interactive)
   (setq teams4e-availability--show-context (not teams4e-availability--show-context))
-  (teams4e-availability--render-context))
+  (unless teams4e-availability--show-context (teams4e-availability--context-close))
+  (teams4e-availability--render))
 
 (defun teams4e-availability-context-return ()
   "Return to the slot picker owning this calendar pane."
@@ -1024,6 +1095,8 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
   (let ((inhibit-read-only t))
     (setq-local truncate-lines (not teams4e-availability--review-slot)
                 word-wrap t)
+    (when (or teams4e-availability--error (null teams4e-availability--payload))
+      (setq teams4e-availability--row-ids nil))
     (erase-buffer)
     (teams4e-availability--insert-heading)
     (cond
@@ -1054,6 +1127,19 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
                   (teams4e-availability--title)))
     (teams4e-availability--render-context)))
 
+(defun teams4e-availability--move-to-rendered-slot (id)
+  "Use the immutable slot already on this row rather than ranking the week again."
+  (when-let ((start (text-property-any (point-min) (point-max) 'teams4e-selection-details t))
+             (row (text-property-any (point-min) (point-max) 'teams4e-availability-id id))
+             (slot (get-text-property row 'teams4e-availability-record)))
+    (let ((inhibit-read-only t))
+      (goto-char start)
+      (delete-region start (next-single-property-change start 'teams4e-selection-details))
+      (teams4e-availability--selection-details slot)
+      (teams4e-availability--goto-selected)
+      (teams4e-availability--render-context)
+      t)))
+
 (defun teams4e-availability-next (&optional count)
   "Select the next availability row by COUNT."
   (interactive "p")
@@ -1068,7 +1154,8 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
     (setq teams4e-availability--selected-id
           (nth target teams4e-availability--row-ids)
           teams4e-availability--review-slot nil)
-    (teams4e-availability--render)))
+    (unless (teams4e-availability--move-to-rendered-slot teams4e-availability--selected-id)
+      (teams4e-availability--render))))
 
 (defun teams4e-availability-previous (&optional count)
   "Select the previous availability row by COUNT."
@@ -1366,6 +1453,7 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
 
 ;; Add new defaults on source reload without replacing user bindings.
 (dolist (binding '(("f" . teams4e-reschedule-common-free)
+                   ("M" . teams4e-availability-toggle-matrix)
                    ("D" . teams4e-reschedule-compare)
                    ("C-c C-c" . teams4e-reschedule-submit)
                    ("C-c C-k" . teams4e-reschedule-back)))
@@ -1379,6 +1467,7 @@ Use j/k to move rows, RET to review, C-c C-c to submit, C-c C-k to return.
 Use f for common free time, D for the day comparison, d for the day timeline,
 a for availability ranking, c for closest to original, and b for blocks.
 Use C to toggle the selected day's calendar context pane.
+Use M to toggle a compact conflict list or the full participant matrix.
 Use [/] for previous/next day, = for the original day, r for the range,
 w to cycle the Outlook suggestion hour domain,
 m for an exact time, v to RSVP, J to join, o for the calendar event, and q to
@@ -1605,6 +1694,7 @@ Accepting with an empty note sends no response to the organizer."
     (kbd "s") #'teams4e-availability-show-suggestions
     (kbd "b") #'teams4e-availability-show-blocks
     (kbd "C") #'teams4e-availability-toggle-calendar-context
+    (kbd "M") #'teams4e-availability-toggle-matrix
     (kbd "f") #'teams4e-reschedule-common-free
     (kbd "D") #'teams4e-reschedule-compare
     (kbd "C-c C-c") #'teams4e-reschedule-submit
