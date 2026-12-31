@@ -123,6 +123,27 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual("PATCH", update.call_args.kwargs["method"])
         self.assertEqual({"start", "end"}, set(update.call_args.kwargs["payload"]))
         self.assertEqual("2026-10-04T09:00:00", update.call_args.kwargs["payload"]["start"]["dateTime"])
+        self.assertFalse(update.call_args.kwargs["retry"])
+
+    def test_reschedule_checks_reviewed_version_and_does_not_retry(self):
+        event = {"id": "occ/1", "type": "occurrence", "seriesMasterId": "series",
+                 "isOrganizer": True, "changeKey": "current", "@odata.etag": 'W/"current"'}
+        args = ["teams", "calendar", "event", "reschedule", "--eventId", "occ/1",
+                "--start", "2026-10-04T09:00:00Z", "--end", "2026-10-04T10:00:00Z",
+                "--changeKey"]
+        with mock.patch.object(backend, "mock_enabled", return_value=False), \
+             mock.patch.object(backend, "ensure_graph_token", return_value="token"), \
+             mock.patch.object(backend, "get_calendar_event", return_value=event), \
+             mock.patch.object(backend, "graph_json", return_value=event) as update:
+            with self.assertRaisesRegex(backend.BackendError, "changed"):
+                backend.execute(args + ["old"])
+            update.assert_not_called()
+            result, _ = backend.execute(args + ["current"])
+        self.assertEqual("rescheduled", result["status"])
+        update.assert_called_once()
+        self.assertEqual('W/"current"', update.call_args.kwargs["request_headers"]["If-Match"])
+        self.assertFalse(update.call_args.kwargs["retry"])
+        self.assertEqual({"start", "end"}, set(update.call_args.kwargs["payload"]))
 
     def test_reschedule_rejects_attendees_cancelled_all_day_and_series(self):
         for event in ({}, {"isOrganizer": False}, {"isOrganizer": True, "isCancelled": True},
@@ -151,7 +172,7 @@ class CalendarTests(unittest.TestCase):
              mock.patch.object(backend, "reschedule_calendar_event", return_value={}) as move:
             backend.execute(["teams", "calendar", "event", "reschedule",
                              "--eventId", "event", "--start", "from", "--end", "until"])
-        move.assert_called_once_with("event", "from", "until", "token")
+        move.assert_called_once_with("event", "from", "until", "token", version=None)
 
     def test_mock_has_independent_events_and_calendar_selection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -174,9 +195,14 @@ class CalendarTests(unittest.TestCase):
                     tenant.execute(args + ["--calendarId", "unknown"])
                 moved = tenant.execute(["teams", "calendar", "event", "reschedule",
                                         "--eventId", "mock-calendar-0",
+                                        "--changeKey", "initial",
                                         "--start", "2026-10-04T11:00:00Z",
                                         "--end", "2026-10-04T12:00:00Z"])
                 self.assertEqual("rescheduled", moved["status"])
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    tenant.execute(["teams", "calendar", "event", "reschedule",
+                                    "--eventId", "mock-calendar-0", "--changeKey", "initial",
+                                    "--start", "2026-10-04T14:00:00Z", "--end", "2026-10-04T15:00:00Z"])
                 persisted = MockTenant().execute(["teams", "calendar", "event", "get",
                                                   "--eventId", "mock-calendar-0"])
                 self.assertEqual(moved["event"]["start"], persisted["start"])

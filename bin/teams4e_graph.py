@@ -2204,9 +2204,13 @@ def calendar_reschedule_allowed(event: dict[str, Any]) -> bool:
 
 
 def reschedule_calendar_event(
-    event_id: str, start: str, end: str, access_token: str,
+    event_id: str, start: str, end: str, access_token: str, *, version: str | None = None,
 ) -> dict[str, Any]:
   """Move one owned event/occurrence without rewriting attendees or meeting body."""
+  if version is not None:
+    result = edit_calendar_event(event_id, version, {"start": start, "end": end}, access_token)
+    return {**result, "status": "rescheduled"}
+  # Older Lisp clients didn't pass the reviewed event version.
   event = get_calendar_event(event_id, access_token)
   if not calendar_reschedule_allowed(event):
     raise BackendError("Only your timed, active event or occurrence can be rescheduled here; use Outlook")
@@ -2215,7 +2219,7 @@ def reschedule_calendar_event(
       f"/me/events/{quoted_id(event_id)}", access_token, method="PATCH",
       payload={"start": graph_utc_date_time(first.isoformat()),
                "end": graph_utc_date_time(last.isoformat())},
-      request_headers={"Prefer": 'outlook.timezone="UTC"'},
+      request_headers={"Prefer": 'outlook.timezone="UTC"'}, retry=False,
   )
   return {"status": "rescheduled", "event": updated}
 
@@ -3973,7 +3977,7 @@ def execute(
   elif args[:4] == ["teams", "calendar", "event", "reschedule"]:
     result = reschedule_calendar_event(
         str(option(args, "--eventId")), str(option(args, "--start")),
-        str(option(args, "--end")), access_token,
+        str(option(args, "--end")), access_token, version=option(args, "--changeKey", required=False),
     )
   elif args[:4] == ["teams", "calendar", "event", "get"]:
     result = get_calendar_detail(str(option(args, "--eventId")), access_token)

@@ -428,7 +428,9 @@ after checking the result, `g` reloads availability before another attempt.
 
 For an invitation, this sends a new-time proposal (with a note to the organizer).
 For an event you organize, it moves that **single occurrence**, updating only
-start/end and allowing Outlook to notify attendees. No additional yes/no prompt
+start/end and allowing Outlook to notify attendees. The backend checks the
+version you reviewed before moving it. If another client changed that event,
+refresh and review the new information first. No additional yes/no prompt
 follows the explicit review submission. The workspace identifies this organizer
 action explicitly. Recurrence-rule
 changes, all-day moves, and cancelled events remain in Outlook; a series master
@@ -658,7 +660,7 @@ synchronization problem this implementation deliberately avoids.
   offline event cache.
 - Edit individual timed occurrences you organize with `e`. Use `a x` to cancel
   one meeting or delete one personal appointment. Recurrence rules, all-day
-  moves, and changing existing attendee lists still require Outlook.
+  moves, and changes to existing invitation bodies still require Outlook.
 - No automatic export to Org Agenda or modification of Org task files.
 - Validation uses unit tests and an isolated synthetic tenant, not an actual
   company account. Real tenant permissions and policy still need a user check.

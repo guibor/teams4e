@@ -1322,7 +1322,10 @@
                 teams4e-availability--source-event event
                 teams4e-availability--proposal-function #'teams4e-calendar--propose
                 teams4e-availability--payload
-                (if organizer '((rescheduleAllowed . t)) '((proposalAllowed . t))))
+                (if organizer '((rescheduleAllowed . t)
+                                (event (id . "event") (changeKey . "reviewed")))
+                  '((proposalAllowed . t))))
+          (setf (alist-get 'changeKey event) "background-update")
           (cl-letf (((symbol-function 'teams4e--require-online) #'ignore)
                     ((symbol-function 'read-string) (lambda (&rest _) "A note"))
                     ((symbol-function 'teams4e--run-json)
@@ -1333,6 +1336,7 @@
         (should (equal (seq-take args 4)
                        (if organizer '("teams" "calendar" "event" "reschedule")
                          '("teams" "meeting" "propose" "send"))))
+        (should (equal (cadr (member "--changeKey" args)) (and organizer "reviewed")))
         (should (eq (not (null (member "--comment" args))) (not organizer)))))))
 
 (ert-deftest teams4e-calendar-purpose-opens-and-reuses-reader ()

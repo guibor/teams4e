@@ -2102,9 +2102,16 @@ Follow opens Outlook for manual completion and never sends an RSVP."
                      (end (dateTime . ,(format-time-string "%Y-%m-%dT%H:%M:%SZ" finish t))
                          (timeZone . "UTC"))))))
     (let* ((reschedule (teams4e-availability--reschedule-p))
+           ;; Use the version shown at review, not a newer background snapshot.
+           (reviewed (teams4e-availability--event))
+           (version (teams4e--get reviewed 'changeKey))
            (comment (unless reschedule
                       (read-string "Proposal note to organizer: "
                                    teams4e-meeting-proposal-default-comment))))
+      (when (and reschedule
+                 (not (and (equal (teams4e--get event 'id) (teams4e--get reviewed 'id))
+                           (stringp version) (not (string-empty-p version)))))
+        (user-error "Cannot verify this occurrence; update the backend and reload availability"))
       (teams4e-calendar--write
        owner (teams4e--get event 'id)
        (append (if reschedule '("teams" "calendar" "event" "reschedule")
@@ -2112,7 +2119,7 @@ Follow opens Outlook for manual completion and never sends an RSVP."
                (list "--eventId" (teams4e--get event 'id)
                      "--start" (teams4e--event-date-time slot 'start)
                      "--end" (teams4e--event-date-time slot 'end))
-               (unless reschedule (list "--comment" comment)))
+               (if reschedule (list "--changeKey" version) (list "--comment" comment)))
        (lambda (payload)
          (when (and (buffer-live-p owner)
                     (= generation (buffer-local-value 'teams4e-calendar--generation owner)))

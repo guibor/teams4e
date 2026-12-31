@@ -1325,7 +1325,11 @@ class MockTenant:
       self._write()
       return {"status": "accepted", "eventId": event_id}
     if args[:4] == ["teams", "calendar", "event", "reschedule"]:
-      event = self._meeting_event(str(option(args, "--eventId")))
+      event_id = str(option(args, "--eventId"))
+      event = self._meeting_event(event_id)
+      version = option(args, "--changeKey", required=False)
+      if version is not None:
+        check_calendar_edit(event, event_id, version)
       if not (event.get("isOrganizer") and not event.get("isCancelled")
               and not event.get("isAllDay") and event.get("type") != "seriesMaster"):
         raise ValueError("This mock event cannot be rescheduled")

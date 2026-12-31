@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recheck the reviewed occurrence version before rescheduling. Never retry a
+  move automatically. Update the Graph backend together with the Lisp.
+
 - Fit the time picker to split windows. Switch between counts and individual
   columns with `M`. Move through the displayed slots without recomputing the
   full week. Treat missing participants as unknown, not free.
