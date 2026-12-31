@@ -71,6 +71,16 @@ class CalendarDetailsTests(unittest.TestCase):
     self.assertEqual([], schedules[0]["scheduleItems"])
     self.assertNotIn("error", schedules[0])
 
+  def test_invalid_own_calendar_preserves_original_free_busy(self):
+    for page in ({}, {"value": [None]}, {"value": [{**self.event, "end": None}]}):
+      schedules = [{"scheduleId": "self@example.test", "availabilityView": "2222"}]
+      with self.subTest(page=page), mock.patch.object(backend, "graph_json", return_value=page):
+        self.enrich(schedules)
+        self.assertEqual("2222", schedules[0]["availabilityView"])
+        self.assertTrue(schedules[0]["detailsError"])
+        self.assertFalse(schedules[0].get("detailsComplete"))
+        self.assertNotIn("scheduleItems", schedules[0])
+
   def test_details_follow_pagination_without_per_event_fetches(self):
     schedules = []
     with mock.patch.object(backend, "graph_json", side_effect=[

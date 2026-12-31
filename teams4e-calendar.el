@@ -1272,6 +1272,16 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
            (if (and body (not (assq 'body event))) (cons body event) event)))
        events))))
 
+(defun teams4e-calendar--fetch-range (args success failure)
+  "Handle local launch failures like asynchronous range failures."
+  (condition-case err
+      (teams4e--run-json args success failure)
+    (error
+     ;; A synchronous callback may itself signal after it cleared loading.
+     (unless teams4e-calendar--loading (signal (car err) (cdr err)))
+     (funcall failure "launch" (error-message-string err))
+     nil)))
+
 (defun teams4e-calendar-refresh (&optional background)
   "Fetch the displayed range only.  BACKGROUND keeps the last view on screen."
   (interactive)
@@ -1305,7 +1315,7 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
         (force-mode-line-update)
       (teams4e-calendar--render))
     (setq teams4e-calendar--request
-          (teams4e--run-json
+          (teams4e-calendar--fetch-range
            args
            (lambda (payload)
              (when (buffer-live-p buffer)
@@ -1333,12 +1343,12 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                (with-current-buffer buffer
                  (when (and (= generation teams4e-calendar--generation)
                             (equal key teams4e-calendar--request-key))
-                   (teams4e--report-error args status detail background)
                    (setq teams4e-calendar--request nil teams4e-calendar--request-key nil
                          teams4e-calendar--loading nil
                          teams4e-calendar--error
                          (format "Calendar unavailable: %s" (or detail status "request failed")))
-                   (teams4e-calendar--render)))))))))
+                   (teams4e-calendar--render)
+                   (teams4e--report-error args status detail background)))))))))
 
 (defun teams4e-calendar--show-range ()
   "Reuse the loaded range or request the newly selected one."

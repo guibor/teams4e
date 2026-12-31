@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep known events when the backend cannot start or a calendar page is
+  incomplete. Do not infer free time from invalid responses. Handle timestamps
+  with or without fractional seconds and preserve explicit offsets.
+
 - Recheck the reviewed occurrence version before rescheduling. Never retry a
   move automatically. Update the Graph backend together with the Lisp.
 

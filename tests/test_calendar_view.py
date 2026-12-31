@@ -12,6 +12,11 @@ import teams4e_graph as backend
 from teams4e_mock import MockTenant
 
 
+def occurrence(event_id, **fields):
+    return {"id": event_id, "start": {"dateTime": "2026-10-03T09:00:00"},
+            "end": {"dateTime": "2026-10-03T09:30:00.0000000"}, **fields}
+
+
 class CalendarTests(unittest.TestCase):
     def test_presence_batch_is_one_read_without_notes(self):
         with mock.patch.object(backend, "mock_enabled", return_value=False), \
@@ -37,11 +42,11 @@ class CalendarTests(unittest.TestCase):
 
     def test_view_retains_non_meetings_and_each_recurrence(self):
         events = [
-            {"id": "appointment", "subject": "Dentist"},
-            {"id": "occurrence-1", "seriesMasterId": "same-series"},
-            {"id": "occurrence-2", "seriesMasterId": "same-series"},
-            {"id": "all-day", "isAllDay": True},
-            {"id": "cancelled", "isCancelled": True},
+            occurrence("appointment", subject="Dentist"),
+            occurrence("occurrence-1", seriesMasterId="same-series"),
+            occurrence("occurrence-2", seriesMasterId="same-series"),
+            occurrence("all-day", isAllDay=True),
+            occurrence("cancelled", isCancelled=True),
         ]
         with mock.patch.object(backend, "iterate_calendar_view_events",
                                return_value=iter(events)) as scan:
@@ -64,19 +69,42 @@ class CalendarTests(unittest.TestCase):
 
     def test_partial_pages_are_not_silent_empty_success(self):
         def pages(*args, **kwargs):
-            yield {"id": "one"}
+            yield occurrence("one")
             raise backend.BackendError("HTTP 429: Retry later")
         with mock.patch.object(backend, "iterate_calendar_view_events", side_effect=pages):
             result = backend.list_calendar_view(
                 "2026-10-01T00:00:00Z", "2026-10-08T00:00:00Z", "token")
         self.assertFalse(result["complete"])
-        self.assertEqual([{"id": "one"}], result["events"])
+        self.assertEqual([occurrence("one")], result["events"])
         self.assertIn("429", result["error"])
+
+    def test_incomplete_calendar_cannot_imply_a_clear_day(self):
+        for page in ({}, {"value": [None]}, {"value": [], "@odata.nextLink": 123},
+                     {"value": [occurrence("")]}, {"value": [occurrence("bad", end={})]},
+                     {"value": [occurrence("bad", end={"dateTime": "2026-10-01T00:00:00"})]}):
+            with self.subTest(page=page), mock.patch.object(backend, "graph_json", side_effect=[
+                {"value": [occurrence("ok")], "@odata.nextLink": "/more"}, page,
+            ]):
+                result = backend.list_calendar_view(
+                    "2026-10-01T00:00:00Z", "2026-10-08T00:00:00Z", "token")
+                self.assertFalse(result["complete"])
+                self.assertTrue(result["error"])
+                self.assertEqual([occurrence("ok")], result["events"])
+        with mock.patch.object(backend, "graph_json", return_value={"value": []}):
+            empty = backend.list_calendar_view(
+                "2026-10-01T00:00:00Z", "2026-10-08T00:00:00Z", "token")
+        self.assertTrue(empty["complete"])
+        self.assertFalse(empty["events"])
+
+    def test_second_precision_and_fractional_offset_times_agree(self):
+        event = occurrence("event", end={"dateTime": "2026-10-03T12:00:00.0000000+03:00"})
+        self.assertEqual(backend.calendar_event_start(event, "start"),
+                         backend.calendar_event_start(event, "end"))
 
     def test_named_calendar_pagination_and_no_chat_fanout(self):
         with mock.patch.object(backend, "graph_json", side_effect=[
-            {"value": [{"id": "one"}], "@odata.nextLink": "/me/calendars/abc/calendarView?$skip=100"},
-            {"value": [{"id": "two"}]},
+            {"value": [occurrence("one")], "@odata.nextLink": "/me/calendars/abc/calendarView?$skip=100"},
+            {"value": [occurrence("two")]},
         ]) as get:
             result = backend.list_calendar_view(
                 "2026-10-01T00:00:00Z", "2026-10-08T00:00:00Z", "token", "abc/def")
@@ -88,10 +116,10 @@ class CalendarTests(unittest.TestCase):
 
     def test_duplicate_page_entries_deduplicate_by_event_not_series(self):
         with mock.patch.object(backend, "iterate_calendar_view_events",
-                               return_value=iter([{"id": "one"}, {"id": "one", "subject": "updated"}])):
+                               return_value=iter([occurrence("one"), occurrence("one", subject="updated")])):
             result = backend.list_calendar_view(
                 "2026-10-01T00:00:00Z", "2026-10-08T00:00:00Z", "token")
-        self.assertEqual([{"id": "one", "subject": "updated"}], result["events"])
+        self.assertEqual([occurrence("one", subject="updated")], result["events"])
 
     def test_cli_routes_with_existing_token(self):
         with mock.patch.object(backend, "mock_enabled", return_value=False), \

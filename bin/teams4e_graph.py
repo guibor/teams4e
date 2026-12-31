@@ -887,6 +887,7 @@ def graph_collection_with_metadata(
     limit: int | None = None,
     request_headers: dict[str, str] | None = None,
     first_page: Callable[[list[dict[str, Any]]], None] | None = None,
+    validate_page: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], int, bool]:
   """Read Graph pages and return items, page count, and exhaustion state."""
   items: list[dict[str, Any]] = []
@@ -905,6 +906,8 @@ def graph_collection_with_metadata(
     )
     page_count += 1
     check_read_cancelled()
+    if validate_page:
+      validate_page(page)
     values = page.get("value", [])
     if not isinstance(values, list):
       raise BackendError("Microsoft Graph collection has no value array")
@@ -1244,6 +1247,17 @@ def calendar_view_events(
   return list(iterate_calendar_view_events(access_token, start=start, end=end))
 
 
+def validate_calendar_page(page: dict[str, Any]) -> None:
+  """A missing collection or malformed continuation cannot prove a calendar is free."""
+  if not isinstance(page, dict) or not isinstance(page.get("value"), list):
+    raise BackendError("Microsoft Graph calendar has no value array")
+  if not all(isinstance(item, dict) for item in page["value"]):
+    raise BackendError("Microsoft Graph calendar contains an invalid event")
+  link = page.get("@odata.nextLink")
+  if link is not None and (not isinstance(link, str) or not link.strip()):
+    raise BackendError("Microsoft Graph calendar has an invalid next page link")
+
+
 def iterate_calendar_view_events(
     access_token: str,
     *,
@@ -1284,14 +1298,9 @@ def iterate_calendar_view_events(
         request_headers=request_headers,
     )
     pages += 1
-    values = page.get("value", [])
-    if not isinstance(values, list):
-      raise BackendError("Microsoft Graph collection has no value array")
-    for item in values:
-      if isinstance(item, dict):
-        yield item
-    candidate = page.get("@odata.nextLink")
-    next_url = candidate if isinstance(candidate, str) and candidate else None
+    validate_calendar_page(page)
+    yield from page["value"]
+    next_url = page.get("@odata.nextLink")
 
 
 def list_calendars(access_token: str) -> list[dict[str, Any]]:
@@ -1332,8 +1341,10 @@ def list_calendar_view(
         calendar_id=calendar_id,
         select=MEETING_EVENT_SELECT + ",categories,sensitivity,bodyPreview",
     ):
-      if isinstance(event.get("id"), str):
+      if calendar_occurrence_valid(event):
         events[event["id"]] = event
+      else:
+        error = "Calendar contains an event without a valid ID or time interval"
   except BackendError as exc:
     error = str(exc)
   return {
@@ -1362,8 +1373,10 @@ def calendar_event_start(
   if not isinstance(value, str) or not value:
     return None
   normalized = value.replace("Z", "+00:00")
-  if len(normalized) >= 19 and normalized[19] not in "+-":
-    normalized = f"{normalized[:19]}+00:00"
+  # Graph emits up to seven fractional digits, unsupported by Python 3.10.
+  # Keep any explicit UTC offset, including for timestamps without fractions.
+  if normalized[19:20] == ".":
+    normalized = normalized[:19] + normalized[20:].lstrip("0123456789")
   try:
     parsed = datetime.fromisoformat(normalized)
   except ValueError:
@@ -1371,6 +1384,13 @@ def calendar_event_start(
   if parsed.tzinfo is None:
     parsed = parsed.replace(tzinfo=timezone.utc)
   return parsed.astimezone(timezone.utc)
+
+
+def calendar_occurrence_valid(event: dict[str, Any]) -> bool:
+  """Only a complete interval can be used to infer openings around it."""
+  start, end = calendar_event_start(event), calendar_event_start(event, "end")
+  event_id = event.get("id")
+  return bool(isinstance(event_id, str) and event_id.strip() and start and end and start <= end)
 
 
 def prefer_calendar_event(
@@ -2073,9 +2093,15 @@ def enrich_own_schedule(
     events, _, complete = graph_collection_with_metadata(
         path, access_token, limit=1000,
         request_headers={"Prefer": 'outlook.timezone="UTC"'},
+        validate_page=validate_calendar_page,
     )
   except BackendError as exc:
     schedule["detailsError"] = str(exc)
+    return
+  active = [event for event in events if not event.get("isCancelled")]
+  if not all(calendar_occurrence_valid(event) for event in active):
+    schedule["detailsError"] = "Own calendar contains an incomplete event"
+    schedule["detailsComplete"] = False
     return
   items = [{
       "eventId": event.get("id"), "subject": event.get("subject"),
@@ -2083,8 +2109,7 @@ def enrich_own_schedule(
       "status": event.get("showAs") or "unknown",
       "location": event.get("location"), "webLink": event.get("webLink"),
       "isPrivate": event.get("sensitivity") in ("private", "confidential"),
-  } for event in events
-      if not event.get("isCancelled") and event.get("start") and event.get("end")]
+  } for event in active]
   if complete:
     schedule["scheduleItems"] = items
     schedule.pop("error", None)

@@ -298,6 +298,33 @@
       (search-forward "23:30  ")
       (should-not (get-text-property (point) 'teams4e-calendar-plan-slot)))))
 
+(ert-deftest teams4e-plan-launch-failure-keeps-known-week-and-allows-retry ()
+  (teams4e-plan-test
+    (let ((known teams4e-calendar--events) callback)
+      (cl-letf (((symbol-function 'teams4e--require-online) #'ignore)
+                ((symbol-function 'teams4e--report-error) #'ignore)
+                ((symbol-function 'teams4e--run-json)
+                 (lambda (&rest _) (user-error "Backend missing"))))
+        (teams4e-calendar-refresh t)
+        (should-not teams4e-calendar--loading)
+        (should-not teams4e-calendar--request-key)
+        (should (equal known teams4e-calendar--events))
+        (should (string-match-p "Backend missing" (buffer-string)))
+        (should-not (teams4e-calendar--free-gaps
+                     (teams4e-calendar--midnight teams4e-calendar--date)))
+        (should-not (text-property-any (point-min) (point-max) 'face 'teams4e-calendar-free-slot)))
+      (cl-letf (((symbol-function 'teams4e--require-online) #'ignore)
+                ((symbol-function 'teams4e--run-json)
+                 (lambda (_args ok _fail) (setq callback ok) nil)))
+        (teams4e-calendar-refresh)
+        (should teams4e-calendar--loading)
+        (funcall callback `((complete . t) (events . ,known)))
+        (should-not teams4e-calendar--loading)
+        (should-not teams4e-calendar--error)
+        (should (teams4e-calendar--free-gaps
+                 (teams4e-calendar--midnight teams4e-calendar--date)))
+        (should (text-property-any (point-min) (point-max) 'face 'teams4e-calendar-free-slot))))))
+
 (ert-deftest teams4e-plan-background-refresh-protects-existing-week-and-writes ()
   (teams4e-plan-test
     (let ((teams4e-offline-mode nil) (teams4e-calendar-refresh-interval 300)
