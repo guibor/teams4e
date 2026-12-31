@@ -436,18 +436,20 @@ chat (`teams4e-show-participants`). The roster includes people who have never
 posted. Offline, it shows the available cached names. Press `q` to return.
 
 Press `a V` (`teams4e-call-person`) to open a one-person audio call in the
-Teams desktop client. A direct chat targets its other participant; a group
-asks for one person. On a participant row or `M-x teams4e-user` profile press
-`v`. With a prefix, choose a known person or enter one sign-in address.
+Teams desktop client. A direct chat targets its other participant. In a
+group, put point on the author's name to call that person, or elsewhere to
+choose one participant. On an `a P` participant row or `M-x teams4e-user`
+profile press `v`. With a prefix, choose a known person or enter one sign-in address.
 Teams handles the call. Joining Teams meetings also uses the desktop app;
 set `teams4e-meeting-join-in-app` to nil for the browser.
 
 Toggle `a S` (`teams4e-presence-mode`) to show availability in place of
 `Direct` in the inbox, beside message authors and on the `a P` roster.
 `S` toggles it in the roster. Presence is off by default. The Graph backend
-batches visible user IDs, keeps labels in memory for 90 seconds, and requires
+batches visible user IDs and requires
 [Presence.Read.All](https://learn.microsoft.com/en-us/graph/api/cloudcommunications-getpresencesbyuserid?view=graph-rest-1.0).
-Out of office takes precedence over Available. Missing data is not interpreted
+Emacs keeps labels in memory for 90 seconds. Out of office takes precedence
+over Available. Missing data is not interpreted
 as availability. Without this permission, profile and call actions still work.
 
 Membership notices show who joined, for example `Members added: Ada, Bea`.

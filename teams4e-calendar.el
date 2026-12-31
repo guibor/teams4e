@@ -1561,7 +1561,8 @@ Stay put at the boundary."
       (when teams4e-calendar--guests-open
         (cl-mapc
          (lambda (guest name)
-           (let ((mail (teams4e--dig guest 'emailAddress 'address))
+           (let ((start (point))
+                 (mail (teams4e--dig guest 'emailAddress 'address))
                  (response (teams4e--dig guest 'status 'response)))
              (insert (propertize (format "  %-13s"
                                          (pcase response
@@ -1571,6 +1572,8 @@ Stay put at the boundary."
                                  'face (if (equal response "accepted") 'teams4e-calendar-opening 'shadow))
                      name (if (equal (teams4e--get guest 'type) "optional") " (optional)" ""))
              (when (and mail (not (equal mail name))) (insert (propertize (format "  <%s>" mail) 'face 'shadow)))
+             (when (and mail (not (equal (teams4e--get guest 'type) "resource")))
+               (put-text-property start (point) 'teams4e-guest-address mail))
              (insert "\n")))
          (append guests nil) names)))))
 

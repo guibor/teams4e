@@ -24,7 +24,7 @@
   "Return identified contacts in CHAT, excluding the signed-in user."
   (let ((members (or (teams4e--chat-members chat) (teams4e--get chat 'members))))
     (cl-loop for member in members
-             for person = (teams4e--recipient-person member t)
+             for person = (teams4e--participant-user member)
              when (and person (not (teams4e--recipient-self-p person)))
              collect person)))
 
@@ -74,14 +74,24 @@
 ;;;###autoload
 (defun teams4e-call-person (&optional choose)
   "Start one Teams audio call in the desktop client.
-Use the direct chat peer, a participant row or a profile.  In a group,
-select one participant.  With prefix CHOOSE, pick from all known people."
+Use the direct chat peer, a participant row, an author name or a profile.
+Elsewhere in a group, select one participant.  With prefix CHOOSE, pick
+from all known people."
   (interactive "P")
   (let* ((chat (unless choose (teams4e--chat-at-point)))
+         (author (and (not choose) (derived-mode-p 'teams4e-chat-mode 'teams4e-channel-thread-mode)
+                      (get-text-property (point) 'teams4e-presence-user)))
          (person (unless choose
-                   (or teams4e-people--profile-user
-                       (get-text-property (line-beginning-position) 'teams4e-person)
-                       (and chat (teams4e-people--peer chat))))))
+                   (cond
+                    (teams4e-people--profile-user)
+                    ((derived-mode-p 'teams4e-people-mode)
+                     (or (get-text-property (line-beginning-position) 'teams4e-person)
+                         (user-error "Choose a participant row with an address or directory ID")))
+                    ((and chat (teams4e-people--peer chat)))
+                    ((and author (not (equal author teams4e--connected-user-id)))
+                     (or (and chat (seq-find (lambda (user) (equal author (teams4e--get user 'id)))
+                                             (teams4e-people--members chat)))
+                         (list (cons 'id author))))))))
     (teams4e-people--call
      (or person
          (teams4e-people--choose
@@ -97,7 +107,12 @@ select one participant.  With prefix CHOOSE, pick from all known people."
                   when (and mail (not (equal (teams4e--get guest 'type) "resource")))
                   collect (list (cons 'mail mail)
                                 (cons 'displayName (teams4e--dig guest 'emailAddress 'name))))))
-    (teams4e-people--call (teams4e-people--choose (teams4e--merge-recipient-users people)))))
+    (let ((address (get-text-property (line-beginning-position) 'teams4e-guest-address)))
+      (teams4e-people--call
+       (if address
+           (or (seq-find (lambda (person) (equal address (teams4e--get person 'mail))) people)
+               (user-error "Guest list changed; reopen the invitation"))
+         (teams4e-people--choose (teams4e--merge-recipient-users people)))))))
 
 (defun teams4e-presence--label (row)
   "Return a short label, readable description and face for a Graph ROW."
@@ -123,11 +138,12 @@ select one participant.  With prefix CHOOSE, pick from all known people."
   (mapc #'delete-overlay teams4e-presence--overlays)
   (setq teams4e-presence--overlays nil))
 
-(defun teams4e-presence--decorate (start end row direct)
+(defun teams4e-presence--decorate (start end row direct window)
   "Show ROW in place of the Direct label or next to an author's name."
   (pcase-let ((`(,short ,full ,face) (teams4e-presence--label row))
               (overlay (make-overlay start end)))
     (overlay-put overlay 'evaporate t)
+    (overlay-put overlay 'window window)
     (overlay-put overlay 'help-echo full)
     (if direct
         (overlay-put overlay 'display (propertize (format "%-6s" short) 'face face))
@@ -138,24 +154,28 @@ select one participant.  With prefix CHOOSE, pick from all known people."
   "Decorate from fresh data and return IDs missing at NOW in visible windows."
   (teams4e-presence--clear)
   (let (missing)
-    (dolist (window (window-list nil 'nomini))
+    (dolist (window (cl-loop for frame in (visible-frame-list)
+                             append (window-list frame 'nomini)))
       (with-current-buffer (window-buffer window)
         (when (derived-mode-p 'teams4e-chat-mode 'teams4e-recent-mode
                               'teams4e-people-mode 'teams4e-channel-thread-mode)
           (let* ((direct (derived-mode-p 'teams4e-recent-mode))
                  (prop (if direct 'teams4e-presence-chat 'teams4e-presence-user))
                  (from (window-start window))
-                 (limit (window-end window t)))
+                 (limit (or (window-end window t) from)))
             (while (< from limit)
               (let* ((value (get-text-property from prop))
                      (end (next-single-property-change from prop nil limit))
-                     (id (if (and direct value)
-                             (teams4e--get (teams4e-people--peer value) 'id)
+                     (id (if direct
+                             (when-let ((chat (and value (if (stringp value)
+                                                             (teams4e--find-chat value)
+                                                           value))))
+                               (teams4e--get (teams4e-people--peer chat) 'id))
                            value))
                      (entry (gethash id teams4e-presence--cache)))
                 (when (and (stringp id) (not (string-blank-p id)))
                   (if (and entry (< now (car entry)))
-                      (teams4e-presence--decorate from end (cdr entry) direct)
+                      (teams4e-presence--decorate from end (cdr entry) direct window)
                     (push id missing)))
                 (setq from end)))))))
     (delete-dups missing)))

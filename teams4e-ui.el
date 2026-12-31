@@ -2264,7 +2264,7 @@ Return non-nil when a linked reader exists, even when it already matches."
            'face face))
          (type (propertize (teams4e--chat-type-label chat) 'face type-face
                            'teams4e-presence-chat (and (eq (teams4e--chat-type-key chat) 'direct)
-                                                       chat)))
+                                                       (teams4e--chat-id chat))))
          (label (propertize (teams4e--chat-label chat) 'face face))
          (star (if (teams4e--favorite-p chat) "*" ""))
          (preview (propertize (teams4e--chat-preview chat) 'face face)))

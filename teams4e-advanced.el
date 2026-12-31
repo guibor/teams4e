@@ -4089,9 +4089,17 @@ Interactively, ask before putting several people into one shared group."
 
 (defvar-local teams4e--roster-request nil)
 
-(defun teams4e--render-roster (title members status)
-  "Display TITLE, MEMBERS and their source STATUS in the roster buffer."
+(defun teams4e--participant-user (member)
+  "Return a contact for MEMBER without using its membership ID as a user ID."
+  (when-let ((user (teams4e--recipient-person member t)))
+    (setf (alist-get 'id user) (teams4e--get member 'userId))
+    (and (teams4e--new-chat-person-identifier user) user)))
+
+(defun teams4e--render-roster (title members status &optional preserve)
+  "Display TITLE, MEMBERS and STATUS.  PRESERVE the selected person on refresh."
   (let ((inhibit-read-only t)
+        (selected (and preserve (get-text-property (line-beginning-position) 'teams4e-person)))
+        first restored
         (rows
          (mapcar
           (lambda (member)
@@ -4105,13 +4113,20 @@ Interactively, ask before putting several people into one shared group."
                               " (you)")
                        (when (and email (not (equal name email)))
                          (propertize (format "  <%s>" email) 'face 'shadow)))
-               'teams4e-person (teams4e--recipient-person member t)
+               'teams4e-person (teams4e--participant-user member)
                'teams4e-presence-user (teams4e--get member 'userId))))
           members)))
     (erase-buffer)
     (insert (propertize title 'face 'bold) "\n" status "\n\n")
-    (dolist (row (sort rows #'string-collate-lessp)) (insert row "\n"))
-    (goto-char (point-min))))
+    (dolist (row (sort rows #'string-collate-lessp))
+      (when-let ((person (get-text-property 0 'teams4e-person row)))
+        (unless (or first (teams4e--recipient-self-p person)) (setq first (point)))
+        (when (and selected (teams4e--recipient-matches-p
+                             person (teams4e--recipient-identifiers selected)))
+          (setq restored (point))))
+      (insert row "\n"))
+    ;; If the selected member left, never silently target the next person.
+    (goto-char (or restored (and (not selected) first) (point-min)))))
 
 (defun teams4e-show-participants ()
   "Show membership of the chat at point, including people who have not posted."
@@ -4142,12 +4157,12 @@ Interactively, ask before putting several people into one shared group."
              (puthash id (or members teams4e--no-members) teams4e--member-cache)
              (with-current-buffer buffer
                (teams4e--render-roster title members
-                                       (format "Participants: %d" (length members)))))))
+                                       (format "Participants: %d" (length members)) t)))))
        (lambda (status detail)
          (when (and (buffer-live-p buffer)
                     (eq request (buffer-local-value 'teams4e--roster-request buffer)))
            (with-current-buffer buffer
-             (teams4e--render-roster title cached (concat summary " | Lookup failed")))
+             (teams4e--render-roster title cached (concat summary " | Lookup failed") t))
            (teams4e--report-error args status detail)))))))
 
 (defun teams4e-remove-member ()

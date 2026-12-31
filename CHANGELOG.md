@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Use `a V` directly on an author's name in a group or a guest row in an
+  invitation. Keep the selected person as the roster loads, and show only
+  one presence label per person per row even in split windows.
+
 - Keep full invitation text across calendar refreshes when the event version
   matches. Reload one invitation with `g` in its reader. Protect RSVP results
   against older reads and navigation within the same date range.

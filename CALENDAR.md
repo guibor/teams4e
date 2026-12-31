@@ -64,7 +64,7 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `a` | Invitation action menu: `a` accept, `t` tentative, `d` decline, `f` Follow in Outlook, `r` change time |
 | `e`, `a e` | Edit a timed event you own; review before saving |
 | `a x` | Confirm cancellation with attendees, or delete your appointment without guests |
-| `a V` | Choose one person to call directly in Teams |
+| `a V` | Call the guest on the current `p` row, or choose one person to call |
 | `f`, `a f` | Open the invitation in Outlook; click Follow there |
 | `r`, `A` | Availability workspace: propose a time, or reschedule your own event |
 | `T` | Open the invite's Teams chat directly, without scanning recents |
