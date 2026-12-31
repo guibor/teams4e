@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Mark the current half hour in the week grid and show a long meeting's end
+  time only on its final cell. Count additional conflicts in a narrow picker
+  instead of cutting off the next person's name.
+
 - Keep known events when the backend cannot start or a calendar page is
   incomplete. Do not infer free time from invalid responses. Handle timestamps
   with or without fractional seconds and preserve explicit offsets.

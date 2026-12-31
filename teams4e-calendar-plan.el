@@ -98,7 +98,9 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                (previous (and (> index 0) (aref cells (1- index))))
                (prior (and (consp previous) (nth 2 previous)))
                (`(,time ,end ,active ,clash) (and (consp cell) cell))
-               (free-end (and end (>= time (float-time)) end))
+               (now (float-time))
+               (current (and time (<= time now) (< now (+ time 1800))))
+               (free-end (and end (>= time now) end))
                (ids (mapcar (lambda (row) (teams4e--get (nth 2 row) 'id)) active))
                (event (nth 2 (car active)))
                (whole-day (and event (not (cdr ids)) (teams4e--get event 'isAllDay)))
@@ -107,11 +109,11 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                (title (cond ((not time) "DST")
                             (clash (format "!%d clash" (length ids)))
                             ((cdr ids) (format "%d events" (length ids)))
-                            ((and whole-day continuation) "|")
+                            ((and continuation (or whole-day (> (cadar active) (+ time 1800)))) "|")
                             (continuation
                              (concat "| " (format-time-string "%H:%M" (cadar active))))
                             (event (teams4e-calendar-plan--title event))
-                            ((and free-end (consp previous) (>= (car previous) (float-time))
+                            ((and free-end (consp previous) (>= (car previous) now)
                                   (equal free-end (cadr previous))) ".")
                             (free-end (concat (teams4e-calendar--duration-label (- free-end time)) " free"))
                             (t "")))
@@ -133,8 +135,12 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                       (time "Outside working hours")
                       (t "Clock change: check the agenda"))))
     (insert (propertize
-             (truncate-string-to-width title width 0 ?\s "..")
-             'face face 'mouse-face 'highlight
+             (truncate-string-to-width (if current (concat "NOW " title) title)
+                                       width 0 ?\s "..")
+             'face (if current
+                       (cons '(:weight bold :underline t) (ensure-list face))
+                     face)
+             'mouse-face 'highlight
              'help-echo (concat (format-time-string "%a %d %b  " day)
                                 (when (and time active) (format-time-string "%H:%M  |  " time))
                                 info)

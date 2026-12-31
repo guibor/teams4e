@@ -693,6 +693,22 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
             (goto-char beg)))))
     (put-text-property start (point) 'teams4e-selection-details t)))
 
+(defun teams4e-availability--conflict-summary (labels width)
+  "Show whole participant LABELS and a count of any others within WIDTH."
+  (let* ((all (string-join labels ", "))
+         (remaining (length labels))
+         (summary (format "%d people" remaining)))
+    (cond
+     ((<= (string-width all) width) all)
+     ((= remaining 1) (truncate-string-to-width all width nil nil "..."))
+     (t
+      (let ((prefix ""))
+        (while (and (cdr labels) (<= (string-width prefix) width))
+          (setq prefix (concat prefix (unless (string-empty-p prefix) ", ") (pop labels)))
+          (let ((candidate (concat prefix (format " +%d" (cl-decf remaining)))))
+            (when (<= (string-width candidate) width) (setq summary candidate)))))
+      (truncate-string-to-width summary width nil nil "...")))))
+
 (defun teams4e-availability--insert-suggestions ()
   "Insert the participant matrix in the current ordering."
   (let* ((suggestions (teams4e-availability--suggestions))
@@ -781,13 +797,13 @@ Rank only future alternatives to ORIGINAL that fit the selected hours."
         (when summary
           (teams4e-availability--insert-cell
            (format "%d/%d" (- (length participants) (length blocking)) (length participants)) 7))
-        (let ((names (cond (blocking (string-join (nreverse blocking) ", "))
+        (setq blocking (nreverse blocking))
+        (let ((names (cond (blocking (string-join blocking ", "))
                            (participants (propertize "None" 'face 'shadow))
                            (t (propertize "Unknown" 'face 'shadow)))))
-          (insert (if summary
-                      (propertize (truncate-string-to-width names (max 6 (- width (current-column) 2))
-                                                            nil nil "...")
-                                  'help-echo names)
+          (insert (if (and summary blocking)
+                      (propertize (teams4e-availability--conflict-summary
+                                   blocking (max 6 (- width (current-column) 2))) 'help-echo names)
                     names) "\n"))
         (add-text-properties
          start (point)

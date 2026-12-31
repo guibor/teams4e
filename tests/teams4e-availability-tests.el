@@ -42,6 +42,12 @@
                    (get-text-property (point) 'teams4e-availability-id)))
     (should (string-match-p "09:30 - 10:15" (thing-at-point 'line t)))))
 
+(ert-deftest teams4e-availability-compact-conflicts-keep-whole-names ()
+  (let ((people '("You: Tentative" "Ada Lovelace: Busy" "Other: Unknown")))
+    (should (equal "You: Tentative +2" (teams4e-availability--conflict-summary people 28)))
+    (should (equal "3 people" (teams4e-availability--conflict-summary people 12)))
+    (should (equal (string-join people ", ") (teams4e-availability--conflict-summary people 100)))))
+
 (ert-deftest teams4e-availability-rows-update-in-place-and-fit-a-split-pane ()
   (teams4e-test-with-availability
     (cl-letf (((symbol-function 'teams4e-availability--picker-width) (lambda () 68)))

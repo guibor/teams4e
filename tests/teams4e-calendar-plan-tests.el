@@ -278,10 +278,23 @@
       (cl-letf (((symbol-function 'float-time) (lambda (&optional stamp)
                                                 (if stamp (funcall clock stamp) now))))
         (teams4e-calendar-plan--render)
+        (should (looking-at "NOW "))
         (should-not (get-text-property (point) 'teams4e-calendar-plan-slot))
         (teams4e-calendar-plan-next)
         (should (looking-at "7h30m free"))
         (should (get-text-property (point) 'teams4e-calendar-plan-slot))))))
+
+(ert-deftest teams4e-plan-grid-long-block-labels-the-end-once ()
+  (teams4e-plan-test
+    (setq teams4e-calendar--events (list (teams4e-plan-test-event "Workshop" "09:00" "11:00")))
+    (teams4e-calendar-planner)
+    (should (looking-at "Workshop"))
+    (dotimes (_ 2)
+      (teams4e-calendar-plan-next)
+      (should (looking-at "|   "))
+      (should (equal "Workshop" (get-text-property (point) 'teams4e-calendar-event))))
+    (teams4e-calendar-plan-next)
+    (should (looking-at "| 11:00"))))
 
 (ert-deftest teams4e-plan-grid-includes-late-meetings-not-off-hours-openings ()
   (teams4e-plan-test
