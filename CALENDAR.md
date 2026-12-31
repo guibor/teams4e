@@ -35,7 +35,7 @@ so moving by a day across DST does not assume every day has 24 hours.
 
 | Default key | Action |
 | --- | --- |
-| `j / k`, `M-j / M-k`, `J / K`, `n / p` | Next / previous summary item; in the timeline, next / previous event |
+| `j / k`, `M-j / M-k`, `J / K`, `n / p` | Next / previous summary item or event; in the day plan also visit openings |
 | `h / l`, `H / L` | Center on the previous / next highlighted day heading; no fetch inside the loaded range |
 | `[ / ]` | Previous / next day, week, or month |
 | `d / w / m` | Day / week / month agenda |
@@ -301,7 +301,8 @@ counts or transitive groups. Filtering cannot hide the existence of a clash:
 summaries say how many affected events are filtered out.
 
 Each day has an independently foldable **Summary**, above its chronological
-timeline. It starts open and shows available intervals plus their combined
+timeline. It starts folded in the day plan and open in the detailed agenda.
+When expanded, it shows available intervals plus their combined
 duration, then **Needs response**, foldable conflicts, **Tentative**, **Accepted**,
 and **Organizing**, in that order. Empty meeting groups are omitted. Within each
 group, titles follow start time, without repeating time/location details. Titles
@@ -370,6 +371,10 @@ Invitations accept without notifying the organizer when the acceptance note is
 empty, matching the existing meeting action. Other response types retain their
 existing backend behavior. `r` or `A` opens the same day timeline, availability
 ranking, proximity ranking, and participant-block sheet used by Teams meetings.
+`a` ranks alternatives by required attendees free, then overall availability.
+`c` puts the closest start first. Both omit elapsed starts and the unchanged
+original time. In work mode the entire meeting must fit within your configured
+workday. Use `w` to change the hours, or `d` to inspect the full day.
 Selecting a slot with `RET` opens an old-time/new-time review, with each
 participant's availability and conflicting event titles. `C-c C-c` sends the
 reviewed change; `C-c C-k` returns to the times without sending. Browsing,

@@ -1009,7 +1009,7 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                      (t (cadr availability))))
          (status (cond ((not event) (if elapsed "Past" "FREE"))
                        ((not blocks) (car availability))
-                       ((equal (teams4e--get event 'showAs) "oof") "Out of office")
+                       ((equal (teams4e--get event 'showAs) "oof") "OOO")
                        (unanswered "Reply")
                        ((and personal (not (teams4e--get event 'attendees))) "Personal")
                        (t (teams4e-calendar--status event))))

@@ -74,7 +74,8 @@
     (let* ((slots (teams4e-availability--suggestions))
            (first (teams4e--get (car slots) 'meetingTimeSlot))
            (original (teams4e-availability--original-time)))
-      (should (equal original (teams4e-availability--time first 'start)))
+      ;; The current time remains visible on the timeline, not as a proposal.
+      (should (time-equal-p (time-add original 1800) (teams4e-availability--time first 'start)))
       (let ((previous -1))
         (dolist (entry slots)
           (let ((distance
@@ -91,9 +92,35 @@
         (let ((score (teams4e--get entry 'confidence)))
           (should (<= score previous))
           (setq previous score))))
-    (should (string-match-p "09:00 - 09:45" (buffer-string)))
+    (should (string-match-p "09:30 - 10:15" (buffer-string)))
     (teams4e-availability-show-timeline)
     (should (= 48 (length teams4e-availability--row-ids)))))
+
+(ert-deftest teams4e-availability-ranked-choices-are-actionable-local-work-times ()
+  (teams4e-test-with-availability
+    (let* ((sunday (date-to-time "2099-08-09T00:00:00Z"))
+           (teams4e-calendar-work-days '(0 2))
+           (teams4e-calendar-work-hours '(9 . 11))
+           (teams4e-availability--window (list sunday (time-add sunday (* 3 86400))))
+           (now (time-add sunday (+ (* 9 3600) 600))))
+      (cl-letf (((symbol-function 'current-time) (lambda () now)))
+        (dolist (view '(availability proximity))
+          (let* ((teams4e-availability--view view)
+                 (times (mapcar (lambda (row)
+                                  (format-time-string
+                                   "%w %H:%M"
+                                   (teams4e-availability--time (alist-get 'meetingTimeSlot row) 'start)))
+                                (teams4e-availability--suggestions))))
+            (should (equal (sort times #'string-lessp)
+                           '("0 09:30" "0 10:00" "2 09:00" "2 09:30" "2 10:00")))))
+        (let* ((teams4e-availability--activity-domain 'unrestricted)
+               (teams4e-availability--view 'proximity)
+               (slots (teams4e-availability--suggestions)))
+          (should (> (length slots) 5))
+          (dolist (row slots)
+            (let ((start (teams4e-availability--time (alist-get 'meetingTimeSlot row) 'start)))
+              (should (time-less-p now start))
+              (should-not (time-equal-p start (teams4e-availability--original-time))))))))))
 
 (ert-deftest teams4e-availability-checks-whole-slot-and-missing-data ()
   (teams4e-test-with-availability

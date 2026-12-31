@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Rank only future alternatives when moving a meeting. Both best and nearest
+  times respect configured workdays and the whole duration in work mode.
+  Label all-day events in the grid and stop offering elapsed openings.
+
 - Use `a V` directly on an author's name in a group or a guest row in an
   invitation. Keep the selected person as the roster loads, and show only
   one presence label per person per row even in split windows.

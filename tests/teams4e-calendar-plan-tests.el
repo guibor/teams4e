@@ -264,6 +264,25 @@
                (lambda (_ choices &rest _) (teams4e-calendar-plan-next) (caar choices))))
       (should-error (teams4e-calendar-event-actions) :type 'user-error))))
 
+(ert-deftest teams4e-plan-grid-labels-all-day-and-omits-elapsed-openings ()
+  (teams4e-plan-test
+    (setq teams4e-calendar--events
+          (list (teams4e-plan-test-event "Conference" "00:00" "23:59" '(isAllDay . t))))
+    (teams4e-calendar-planner)
+    (should (string-match-p "09:00  Conference" (buffer-string)))
+    (should (string-match-p "All day Conference" (get-text-property (point) 'help-echo)))
+    (should-not (string-match-p "| 23:59" (buffer-string)))
+    (with-current-buffer agenda (setq teams4e-calendar--events nil))
+    (let ((now (float-time (date-to-time "2099-10-04T09:15:00Z")))
+          (clock (symbol-function 'float-time)))
+      (cl-letf (((symbol-function 'float-time) (lambda (&optional stamp)
+                                                (if stamp (funcall clock stamp) now))))
+        (teams4e-calendar-plan--render)
+        (should-not (get-text-property (point) 'teams4e-calendar-plan-slot))
+        (teams4e-calendar-plan-next)
+        (should (looking-at "7h30m free"))
+        (should (get-text-property (point) 'teams4e-calendar-plan-slot))))))
+
 (ert-deftest teams4e-plan-grid-includes-late-meetings-not-off-hours-openings ()
   (teams4e-plan-test
     (push (teams4e-plan-test-event "Early" "07:15" "08:15") teams4e-calendar--events)

@@ -720,7 +720,10 @@ returns your choice to the form. Write the agenda in Org with `b`. In the
 form, `C-c C-c` reviews the invitation; repeat to send, or `q` to edit.
 
 It reuses your existing token provider and rate-limited backend, fetching only
-the displayed range. Reopening does not reload; `g` or a prefix argument does.
+the displayed range. Reopening resumes the existing view. If the data is
+stale, the visible agenda refreshes in the background (five minutes by
+default; customize `teams4e-calendar-refresh-interval`). Press `g` to refresh
+the agenda, or just the current invitation while reading it.
 Refresh preserves the selected item and each window\'s reading position, with a
 nearby-item fallback if an event disappears. Native Follow is not supported by
 the documented Graph response API; see the [Follow limitation](CALENDAR.md#follow-current-limitation).

@@ -179,23 +179,30 @@
                "free")
           "unknown")))))
 
-(defun teams4e-availability--draft-slot-p (start end)
-  "Offer future draft slots, ranking work times within configured local hours."
-  (and (time-less-p (current-time) start)
-       (or (eq teams4e-availability--view 'timeline)
-           (not (eq teams4e-availability--activity-domain 'work))
-           (let ((parts (decode-time start)))
-             (and (memq (nth 6 parts) teams4e-calendar-work-days)
-                  (>= (nth 2 parts) (car teams4e-calendar-work-hours))
-                  (not (time-less-p
-                        (encode-time 0 0 (cdr teams4e-calendar-work-hours)
-                                     (nth 3 parts) (nth 4 parts) (nth 5 parts))
-                        end)))))))
+(defun teams4e-availability--candidate-p (start end original now)
+  "Offer START to END for review, retaining the full comparison timeline.
+Rank only future alternatives to ORIGINAL that fit the selected hours."
+  (if (eq teams4e-availability--view 'timeline)
+      (or (not teams4e-availability--pick-function) (time-less-p now start))
+    (and (time-less-p now start)
+         (or teams4e-availability--pick-function (not (time-equal-p start original)))
+         (or (eq teams4e-availability--activity-domain 'unrestricted)
+             (let* ((parts (decode-time start))
+                    (day (nth 6 parts))
+                    (work (memq day teams4e-calendar-work-days))
+                    (begin (encode-time 0 0 (car teams4e-calendar-work-hours)
+                                        (nth 3 parts) (nth 4 parts) (nth 5 parts)))
+                    (finish (encode-time 0 0 (cdr teams4e-calendar-work-hours)
+                                         (nth 3 parts) (nth 4 parts) (nth 5 parts))))
+               (if (eq teams4e-availability--activity-domain 'personal)
+                   (or (not work) (not (time-less-p begin end)) (not (time-less-p start finish)))
+                 (and work (not (time-less-p start begin)) (not (time-less-p finish end)))))))))
 
 (defun teams4e-availability--continuous-slots ()
   "Derive consecutive duration-preserving slots from the loaded schedules."
   (let* ((event (teams4e-availability--event))
          (original (teams4e-availability--original-time))
+         (now (current-time))
          (end (teams4e-availability--time event 'end))
          (duration (if (and end (time-less-p original end))
                        (time-subtract end original)
@@ -216,8 +223,7 @@
                     (time-less-p cursor (teams4e-availability--midnight day 1)))
                 (not (time-less-p until (time-add cursor duration))))
       (when (and (not (time-less-p cursor from))
-                 (or (not teams4e-availability--pick-function)
-                     (teams4e-availability--draft-slot-p cursor (time-add cursor duration))))
+                 (teams4e-availability--candidate-p cursor (time-add cursor duration) original now))
         (let* ((slot `((start . ((dateTime . ,(teams4e--proposal-utc-string cursor))
                                  (timeZone . "UTC")))
                        (end . ((dateTime . ,(teams4e--proposal-utc-string
@@ -263,8 +269,7 @@
                     (teams4e-availability--midnight original)))
            (next-day (teams4e-availability--midnight day 1))
            (slots (teams4e-availability--continuous-slots))
-           (draft-ranking (and teams4e-availability--pick-function
-                               (eq teams4e-availability--view 'availability)))
+           (best (eq teams4e-availability--view 'availability))
            (distance (lambda (slot)
                        (abs (float-time
                              (time-subtract
@@ -285,10 +290,10 @@
            (let ((l (teams4e--get left 'confidence))
                  (r (teams4e--get right 'confidence)))
              (cond
-              ((and draft-ranking
+              ((and best
                     (/= (teams4e--get left 'requiredFree) (teams4e--get right 'requiredFree)))
                (> (teams4e--get left 'requiredFree) (teams4e--get right 'requiredFree)))
-              ((and (eq teams4e-availability--view 'availability) (/= l r))
+              ((and best (/= l r))
                (> l r))
               ((/= (funcall distance left) (funcall distance right))
                (< (funcall distance left) (funcall distance right)))
@@ -444,11 +449,15 @@
 
 (defun teams4e-availability--selected-suggestion ()
   "Return the currently selected ranked suggestion."
-  (seq-find
-   (lambda (suggestion)
-     (equal teams4e-availability--selected-id
-            (teams4e-availability--slot-id suggestion)))
-   (teams4e-availability--suggestions)))
+  (when teams4e-availability--selected-id
+    (or (and (equal teams4e-availability--selected-id
+                    (get-text-property (point) 'teams4e-availability-id))
+             (get-text-property (point) 'teams4e-availability-record))
+        (seq-find
+         (lambda (suggestion)
+           (equal teams4e-availability--selected-id
+                  (teams4e-availability--slot-id suggestion)))
+         (teams4e-availability--suggestions)))))
 
 (defun teams4e-availability--confidence-face (confidence)
   "Return a face appropriate for CONFIDENCE percentage."
@@ -539,9 +548,15 @@
                    ("Calendar blocks" . blocks)))
       (teams4e-availability--insert-tab (car tab) (cdr tab))
       (insert "   "))
-    (insert (if teams4e-availability--pick-function
-                "\nLocal time. Your primary calendar and shared availability. Unknown is not free."
-              "\nAll times local; consecutive slots cover all hours. Free % = confirmed free / all participants."))
+    (insert (cond
+             ((eq teams4e-availability--view 'timeline)
+              "\nLocal time. Day timeline includes hours outside work.")
+             ((memq teams4e-availability--view '(availability proximity))
+              (if (eq teams4e-availability--activity-domain 'work)
+                  (format "\nWorkdays %02d:00-%02d:00 local   w Other hours   Free %% excludes unknown"
+                          (car teams4e-calendar-work-hours) (cdr teams4e-calendar-work-hours))
+                "\nLocal time. Unknown availability never counts as free."))
+             (t "\nLocal time. Unknown availability never counts as free.")))
     (when (eq teams4e-availability--view 'timeline)
       (insert "\n\n")
       (insert-text-button "Previous day" 'action
