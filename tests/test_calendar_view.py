@@ -202,6 +202,27 @@ class CalendarTests(unittest.TestCase):
                              "--eventId", "event", "--start", "from", "--end", "until"])
         move.assert_called_once_with("event", "from", "until", "token", version=None)
 
+    def test_mock_draft_and_move_see_same_personal_commitments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tenant = MockTenant(Path(directory) / "mock.json")
+            event = tenant.state["calendarEvents"][0]
+            tenant.state["calendarEvents"] = [
+                event, {**event, "id": "other", "sensitivity": "private"},
+                {**event, "id": "gone", "isCancelled": True},
+            ]
+            tenant.state["meetingEvents"] = {}
+            window = ["--searchStart", event["start"]["dateTime"],
+                      "--searchEnd", event["end"]["dateTime"]]
+            move = tenant.execute(["teams", "meeting", "availability",
+                                   "--eventId", event["id"], *window])
+            draft = tenant.execute(["teams", "calendar", "availability",
+                                    "--payload", '{"required":[],"optional":[]}', *window])
+            self.assertTrue(move["schedules"][0]["detailsComplete"])
+            blocks = move["schedules"][0]["scheduleItems"]
+            self.assertEqual([event["id"], "other"], [row["eventId"] for row in blocks])
+            self.assertTrue(blocks[1]["isPrivate"])
+            self.assertEqual(blocks, draft["schedules"][0]["scheduleItems"])
+
     def test_mock_has_independent_events_and_calendar_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             with mock.patch.dict("os.environ", {"TEAMS4E_MOCK_STATE": str(Path(directory) / "mock.json")}):

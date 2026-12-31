@@ -693,6 +693,34 @@ class MockTenant:
         },
     }
 
+  def _calendar_schedules(self, args, people):
+    """Project the same mock events into both the draft and move pickers."""
+    events = self.execute(["teams", "calendar", "view",
+                           "--start", str(option(args, "--searchStart")),
+                           "--end", str(option(args, "--searchEnd"))])["events"]
+    schedules = []
+    for person in people:
+      own = bool(person.get("isSelf"))
+      items = []
+      for event in events:
+        if event.get("isCancelled"):
+          continue
+        participants = [event.get("organizer"), *event.get("attendees", [])]
+        if not own and not any(
+            (p or {}).get("emailAddress", {}).get("address", "").casefold() == person["email"].casefold()
+            for p in participants):
+          continue
+        items.append({
+            "eventId": event["id"] if own else None,
+            "isPrivate": event.get("sensitivity") in ("private", "confidential"),
+            "status": event.get("showAs") or "busy",
+            "subject": event.get("subject"), "location": event.get("location"),
+            "start": event["start"], "end": event["end"],
+        })
+      schedules.append({"scheduleId": person["email"], "scheduleItems": items,
+                        "detailsComplete": own})
+    return schedules
+
   def _meeting_availability(self, args: list[str]) -> dict[str, Any]:
     event = self._meeting_event(str(option(args, "--eventId")))
     suggestions = self._meeting_time_suggestions(
@@ -731,52 +759,12 @@ class MockTenant:
           "response": contact.get("status", {}).get("response"),
       })
 
-    event_start = self._meeting_datetime(str(event["start"]["dateTime"]))
-    event_end = self._meeting_datetime(str(event["end"]["dateTime"]))
-    candidate_two = event_start + timedelta(days=2, hours=1)
-    event_item = {
-        "isPrivate": False,
-        "status": "busy",
-        "subject": event.get("subject") or "Architecture review",
-        "location": event.get("location", {}).get("displayName"),
-        "start": self._meeting_date_time(event_start),
-        "end": self._meeting_date_time(event_end),
-    }
-    schedules = []
-    for index, participant in enumerate(contacts):
-      items = [copy.deepcopy(event_item)]
-      if participant["isSelf"]:
-        focus_start = event_start + timedelta(days=1, hours=-2)
-        items.append({
-            "isPrivate": False,
-            "status": "busy",
-            "subject": "Focus block",
-            "location": "Home office",
-            "start": self._meeting_date_time(focus_start),
-            "end": self._meeting_date_time(focus_start + timedelta(hours=1)),
-        })
-      elif index == len(contacts) - 1:
-        items.append({
-            "isPrivate": False,
-            "status": "busy",
-            "subject": "Customer review",
-            "location": "Room 12",
-            "start": self._meeting_date_time(candidate_two),
-            "end": self._meeting_date_time(candidate_two + timedelta(hours=1)),
-        })
-      schedules.append({
-          "scheduleId": participant["email"],
-          "availabilityView": "",
-          "scheduleItems": items,
-          "workingHours": {
-              "daysOfWeek": [
-                  "monday", "tuesday", "wednesday", "thursday", "friday"
-              ],
-              "startTime": "08:00:00",
-              "endTime": "17:00:00",
-              "timeZone": {"name": "UTC"},
-          },
-      })
+    schedules = self._calendar_schedules(args, contacts)
+    for schedule in schedules:
+      schedule["workingHours"] = {
+          "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+          "startTime": "08:00:00", "endTime": "17:00:00", "timeZone": {"name": "UTC"},
+      }
     reason = None
     if event.get("isCancelled"):
       reason = "This meeting is cancelled"
@@ -1272,18 +1260,7 @@ class MockTenant:
         email = person["emailAddress"]["address"]
         if email.casefold() != profile["mail"].casefold():
           people.append({"email": email, "name": email, "type": person["type"]})
-      first = str(option(args, "--searchStart"))
-      last = str(option(args, "--searchEnd"))
-      events = self.execute(["teams", "calendar", "view", "--start", first, "--end", last])["events"]
-      schedules = []
-      for person in people:
-        items = [{**event, "status": event.get("showAs") or "busy"}
-                 for event in events if not event.get("isCancelled")
-                 and (person.get("isSelf") or any(
-                     a["emailAddress"]["address"].casefold() == person["email"].casefold()
-                     for a in event.get("attendees", [])))]
-        schedules.append({"scheduleId": person["email"], "scheduleItems": items})
-      return {"participants": people, "schedules": schedules}
+      return {"participants": people, "schedules": self._calendar_schedules(args, people)}
     if args[:4] == ["teams", "calendar", "event", "create"]:
       if option(args, "--calendarId", required=False) not in (None, "mock-primary"):
         raise ValueError("Unknown mock calendar")

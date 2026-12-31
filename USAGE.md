@@ -36,6 +36,8 @@ turn the reader into a separate mini-application.
 | `a e` / `a y` | Export / copy complete Markdown |
 | `a n` | Copy just the chat name from the current row or open conversation |
 | `a P` | Show the chat's participants, including yourself; `q` returns |
+| `a S` | Toggle presence on direct chats, authors, and participants; `S` in the roster |
+| `a V` | Call the other person, the author at point, or one selected person in Teams; `v` on a roster row or profile |
 | `a N` | Copy all chat names in the current headers view, in display order, separated by commas |
 | `a g` | Export and analyze with Agent Shell |
 | `G` / `a G` | Export all chats in this view and discuss them in one Agent Shell |
@@ -322,6 +324,14 @@ Retry-After handling remain necessary.
 
 ## Meetings Without Living in the Calendar
 
+For the whole week, including appointments without Teams chats, use
+`M-x teams4e-calendar`. Start with `t` for now and next, `P` for the time grid,
+`i` to answer outstanding invitations, or `X` to resolve conflicts. Press `RET`
+on a gap to book it or `B` to reserve focus time. On a meeting, `a` lists
+actions, `r` compares times, `v` joins, and `T` opens the meeting chat.
+In the invitation reader, `p` shows guests and their responses; `a V` calls
+one person. See the [calendar guide](CALENDAR.md#daily-use).
+
 `M-x teams4e-meetings` or `b m` opens a calendar-light meeting view:
 
 1. **Scan** upcoming and active meetings by start time, including intervals,
@@ -403,6 +413,9 @@ rather than only Outlook's short list of recommendations.
 | `[` / `]` | Previous/next calendar day |
 | `=` | Return to the original meeting day |
 | `b` | Calendar blocks, with privacy-aware details |
+| `C` | Toggle the companion calendar pane |
+| `M` / `C-u M` | Switch between free counts and individual columns / restore automatic fit |
+| `w` | Change the hours used for alternatives |
 | `j` / `k`, `RET` | Select a slot, review the change |
 | `D`, `f` | Compare participant days; choose a common-free stretch |
 | `C-c C-c`, `C-c C-k` | Submit the reviewed change; return without sending |
@@ -414,8 +427,10 @@ explicit alignment gutters and full names on hover. Cross-midnight intervals
 show a day offset. All times are local.
 
 Slots keep the meeting's exact duration and advance by
-`teams4e-meeting-availability-interval` (30 minutes by default). All hours are
-shown, not only work hours. The Free percentage is the number of participants
+`teams4e-meeting-availability-interval` (30 minutes by default). The timeline
+shows all hours. Best and closest rank future alternatives that fit the whole
+duration, using configured working days and hours by default. The Free
+percentage is the number of participants
 confirmed free for the **whole** slot divided by all participants; it is not
 Outlook's recommendation confidence. Missing/denied/truncated schedule data
 stays Unknown and never counts as free. Availability is a snapshot, not a
@@ -428,8 +443,10 @@ The older prompt-based proposal flow still uses Outlook recommendations and
 hide nights, weekends, conflicts, or unknowns based on that setting.
 
 Private calendar blocks never expose returned subject or location through this
-UI. Advanced event creation, recurrence, organizer moves, and cancellation
-remain in Outlook.
+UI. To create an invitation, press `+` in the calendar and `f` to compare
+availability. On an event you organize, `e` edits the selected timed occurrence
+and `a x` cancels it or deletes a personal appointment. Changing recurrence
+rules, editing existing invitation bodies and finishing Follow still require Outlook.
 
 ## Rich Threads, Exports, and Agents
 

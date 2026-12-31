@@ -89,6 +89,41 @@ def build_state():
         state["chatMembers"][chat_id] = copy.deepcopy(state["chatMembers"]["mock-chat-future-meeting"])
         state["chatMessages"][chat_id] = []
         state["meetingEvents"][chat_id] = meeting
+    # Exercise a full rolling week without adding chats to the inbox demo.
+    # Offsets are minutes after 09:00 UTC. Day two is already out of office.
+    for i, (day, offset, length, title, response) in enumerate([
+        (0, 0, 20, "Daily sync", "accepted"),
+        (0, 150, 45, "Accessibility review", "notResponded"),
+        (0, 240, 90, "Release notes", "accepted"),
+        (0, 360, 45, "Customer feedback", "tentativelyAccepted"),
+        (0, 450, 30, "Wrap-up", "accepted"),
+        (1, 390, 90, "Field test", "accepted"),
+        (3, 30, 60, "Welcome session", "accepted"),
+        (3, 150, 30, "Partner sync", "notResponded"),
+        (3, 270, 120, "Design workshop", "accepted"),
+        (4, 0, 120, "Prototyping lab", "accepted"),
+        (4, 90, 30, "Project check-in", "notResponded"),
+        (4, 240, 30, "Office hours", "tentativelyAccepted"),
+        (4, 420, 60, "Closing panel", "accepted"),
+        (5, 60, 90, "Roadmap", "accepted"),
+        (5, 360, 30, "Research sync", "accepted"),
+        (6, 30, 30, "Team breakfast", "accepted"),
+        (6, 120, 60, "Sprint review", "accepted"),
+        (6, 240, 60, "Retrospective", "notResponded"),
+        (6, 390, 30, "One on one", "accepted"),
+    ]):
+        first = 1440 * day + offset
+        appointment = copy.deepcopy(event)
+        appointment.update(
+            id=f"demo-calendar-{i}", subject=title, changeKey="initial",
+            start={"dateTime": stamp(first), "timeZone": "UTC"},
+            end={"dateTime": stamp(first + length), "timeZone": "UTC"},
+            isOrganizer=False, type="singleInstance", location={"displayName": "Studio"},
+            showAs="tentative" if response == "tentativelyAccepted" else "busy",
+            responseStatus={"response": response}, locations=[], onlineMeeting=None,
+            isOnlineMeeting=False, webLink=f"https://outlook.example.test/demo/{i}",
+        )
+        state["calendarEvents"].append(appointment)
     return state
 
 if __name__ == "__main__":
