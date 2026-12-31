@@ -2262,7 +2262,9 @@ Return non-nil when a linked reader exists, even when it already matches."
               (teams4e--last-message-date-time chat))
             t)
            'face face))
-         (type (propertize (teams4e--chat-type-label chat) 'face type-face))
+         (type (propertize (teams4e--chat-type-label chat) 'face type-face
+                           'teams4e-presence-chat (and (eq (teams4e--chat-type-key chat) 'direct)
+                                                       chat)))
          (label (propertize (teams4e--chat-label chat) 'face face))
          (star (if (teams4e--favorite-p chat) "*" ""))
          (preview (propertize (teams4e--chat-preview chat) 'face face)))
@@ -4054,6 +4056,7 @@ Do not infer mentions from arbitrary names or @ characters."
                                   (or (teams4e--dig message 'from 'user 'displayName) "")))
                             "You"
                           sender)
+                        'teams4e-presence-user (teams4e--dig message 'from 'user 'id)
                         'face (if own
                                   'teams4e-own-sender
                                 'teams4e-other-sender)))

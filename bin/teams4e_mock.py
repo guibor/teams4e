@@ -1615,6 +1615,10 @@ class MockTenant:
       ]
     if args[:3] == ["teams", "user", "profile"]:
       return self._user(str(option(args, "--userId")))
+    if args[:4] == ["teams", "user", "presence", "batch"]:
+      ids = set(options(args, "--userId"))
+      return [{"id": user["id"], **user.get("presence", {})}
+              for user in self.state["users"] if user["id"] in ids]
     if args[:3] == ["teams", "user", "presence"]:
       return self._user(str(option(args, "--userId")))["presence"]
     if args[:3] == ["teams", "attachment", "download"]:

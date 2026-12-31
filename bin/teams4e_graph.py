@@ -2936,6 +2936,23 @@ def get_presence(user_id: str, access_token: str) -> dict[str, Any]:
   )
 
 
+def get_presences(user_ids: list[str], access_token: str) -> list[dict[str, Any]]:
+  """Read only visible users' availability. Never cache their status or notes."""
+  ids = list(dict.fromkeys(user_ids))
+  if not ids or len(ids) > 650 or any(not uid.strip() for uid in ids):
+    raise BackendError("Presence requires 1 to 650 user IDs")
+  response = graph_json("/communications/getPresencesByUserId", access_token,
+                        method="POST", payload={"ids": ids})
+  result = []
+  for row in response["value"]:
+    if row.get("id") in ids:
+      status = {key: row.get(key) for key in ("id", "availability", "activity")}
+      if (row.get("outOfOfficeSettings") or {}).get("isOutOfOffice") is True:
+        status["activity"] = "OutOfOffice"
+      result.append(status)
+  return result
+
+
 def member_email(member: dict[str, Any]) -> str | None:
   """Return MEMBER's normalized email-like identity when available."""
   for key in ("email", "userPrincipalName"):
@@ -4195,6 +4212,8 @@ def execute(
     result = graph_user(str(option(args, "--userId")), access_token)
     with TeamsCache() as cache:
       cache.upsert_resources("user", [result])
+  elif args[:4] == ["teams", "user", "presence", "batch"]:
+    result = get_presences(options(args, "--userId"), access_token)
   elif args[:3] == ["teams", "user", "presence"]:
     result = get_presence(str(option(args, "--userId")), access_token)
   elif args[:3] == ["teams", "attachment", "download"]:

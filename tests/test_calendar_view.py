@@ -13,6 +13,28 @@ from teams4e_mock import MockTenant
 
 
 class CalendarTests(unittest.TestCase):
+    def test_presence_batch_is_one_read_without_notes(self):
+        with mock.patch.object(backend, "mock_enabled", return_value=False), \
+             mock.patch.object(backend, "ensure_graph_token", return_value="token"), \
+             mock.patch.object(backend, "graph_json", return_value={"value": [
+                 {"id": "a", "availability": "Available", "activity": "Available",
+                  "outOfOfficeSettings": {"isOutOfOffice": True, "message": "private"},
+                  "statusMessage": "not requested"},
+                 {"id": "other", "availability": "Busy"}]}) as graph:
+            result, _ = backend.execute(["teams", "user", "presence", "batch",
+                                        "--userId", "a", "--userId", "b", "--userId", "a"])
+            self.assertEqual([{"id": "a", "availability": "Available", "activity": "OutOfOffice"}],
+                             result)
+            graph.assert_called_once_with("/communications/getPresencesByUserId", "token",
+                                          method="POST", payload={"ids": ["a", "b"]})
+            with self.assertRaises(backend.BackendError):
+                backend.get_presences([str(i) for i in range(651)], "token")
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.dict("os.environ", {"TEAMS4E_MOCK_STATE": str(Path(directory) / "mock.json")}):
+            rows = MockTenant().execute(["teams", "user", "presence", "batch",
+                                         "--userId", "mock-user-ada"])
+            self.assertEqual(["InACall"], [row["activity"] for row in rows])
+
     def test_view_retains_non_meetings_and_each_recurrence(self):
         events = [
             {"id": "appointment", "subject": "Dentist"},

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Toggle presence with `a S` and call one person with `a V`. In the participant
+  list use `S` and `v`. Teams meeting joins prefer the desktop client.
+  Update the Graph backend for the batched presence lookup.
+
 - Show names in `Members added` notices in the reader, inbox preview and
   Markdown export. Resolve missing names from message authors and the chat
   roster, including a background roster check for named chats.

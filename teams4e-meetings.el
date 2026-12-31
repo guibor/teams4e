@@ -1443,18 +1443,31 @@ return to the previous Teams layout."
                      'onlineMeetingInfo 'joinWebUrl)
       (teams4e--dig chat 'onlineMeetingInfo 'joinWebUrl)))
 
+(defcustom teams4e-meeting-join-in-app t
+  "Open Teams meeting links in the desktop application instead of the browser."
+  :type 'boolean :group 'teams4e)
+
+(defun teams4e--join-url (url)
+  "Open a Teams URL natively or another meeting provider's HTTPS link on the web."
+  (cond ((not (and (stringp url) (string-prefix-p "https://" url)))
+         (user-error "No HTTPS meeting link available"))
+        ((and teams4e-meeting-join-in-app
+              (string-match-p (concat "\\`https://" teams4e--web-host-regexp "/") url))
+         (teams4e--open-url-in-app url))
+        (t (teams4e--open-url-in-browser url))))
+
 ;;;###autoload
 (defun teams4e-meeting-join (&optional chat)
-  "Open meeting CHAT's join URL in the configured browser."
+  "Join meeting CHAT, preferring the Teams desktop application."
   (interactive)
   (setq chat (or chat (teams4e--meeting-current-chat)))
   (if-let ((url (teams4e--meeting-join-url chat)))
-      (teams4e--open-url-in-browser url)
+      (teams4e--join-url url)
     (teams4e--fetch-meeting-context
      chat
      (lambda (_context)
        (if-let ((url (teams4e--meeting-join-url chat)))
-           (teams4e--open-url-in-browser url)
+           (teams4e--join-url url)
          (message "This meeting has no join URL")))
      (lambda (status detail)
        (teams4e--report-error

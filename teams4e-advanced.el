@@ -3487,39 +3487,15 @@ With PEOPLE-ONLY, omit existing chats from the picker."
                                              (mapcar #'car pairs) nil t)
                             pairs)))))))
 
+(autoload 'teams4e-people-mode "teams4e-people")
+(autoload 'teams4e-people--profile "teams4e-people")
+(autoload 'teams4e-call-person "teams4e-people" nil t)
+(autoload 'teams4e-presence-mode "teams4e-people" nil t)
+
 (defun teams4e-user (query)
   "Search for QUERY and display the selected user's profile and presence."
   (interactive (list (read-string "Teams user search: ")))
-  (teams4e--search-user
-   query
-   (lambda (user)
-     (let ((user-id (teams4e--get user 'id)))
-       (teams4e--run-json
-        (list "teams" "user" "presence" "--userId" user-id)
-        (lambda (presence)
-          (let ((buffer (get-buffer-create "*Teams Person*")))
-            (with-current-buffer buffer
-              (let ((inhibit-read-only t))
-                (erase-buffer)
-                (insert (propertize
-                         (or (teams4e--get user 'displayName) "Teams user")
-                         'face '(:height 1.3 :weight bold)))
-                (insert "\n\n")
-                (dolist (field '((mail . "Email")
-                                 (userPrincipalName . "UPN")
-                                 (jobTitle . "Title")
-                                 (department . "Department")
-                                 (officeLocation . "Office")))
-                  (when-let ((value (teams4e--get user (car field))))
-                    (insert (format "%-12s %s\n" (cdr field) value))))
-                (insert (format "%-12s %s / %s\n"
-                                "Presence"
-                                (or (teams4e--get presence 'availability)
-                                    "unknown")
-                                (or (teams4e--get presence 'activity)
-                                    "unknown")))
-                (special-mode)))
-            (pop-to-buffer buffer))))))))
+  (teams4e--search-user query #'teams4e-people--profile))
 
 (defun teams4e--new-chat-person-identifier (person)
   "Return a stable Graph identifier for new-chat PERSON."
@@ -4124,10 +4100,13 @@ Interactively, ask before putting several people into one shared group."
                               (teams4e--get member 'userPrincipalName)))
                    (name (or (teams4e--get member 'displayName) email
                              (teams4e--get member 'userId) "Unknown member")))
-              (concat name (when (teams4e-compose--current-user-member-p member)
-                             " (you)")
-                      (when (and email (not (equal name email)))
-                        (propertize (format "  <%s>" email) 'face 'shadow)))))
+              (propertize
+               (concat name (when (teams4e-compose--current-user-member-p member)
+                              " (you)")
+                       (when (and email (not (equal name email)))
+                         (propertize (format "  <%s>" email) 'face 'shadow)))
+               'teams4e-person (teams4e--recipient-person member t)
+               'teams4e-presence-user (teams4e--get member 'userId))))
           members)))
     (erase-buffer)
     (insert (propertize title 'face 'bold) "\n" status "\n\n")
@@ -4147,7 +4126,7 @@ Interactively, ask before putting several people into one shared group."
          (request (make-symbol "roster"))
          (args (list "teams" "chat" "member" "list" "--chatId" id)))
     (with-current-buffer buffer
-      (special-mode)
+      (teams4e-people-mode)
       (setq teams4e--roster-request request)
       (teams4e--render-roster title cached
                               (concat summary (if teams4e-offline-mode " | Offline"
@@ -4999,6 +4978,8 @@ Use the full labels in display order, regardless of marks or scroll position."
 ;; Keep source reloads useful when this prefix map already exists.
 (define-key teams4e-action-map (kbd "n") #'teams4e-copy-chat-name)
 (define-key teams4e-action-map (kbd "P") #'teams4e-show-participants)
+(define-key teams4e-action-map (kbd "S") #'teams4e-presence-mode)
+(define-key teams4e-action-map (kbd "V") #'teams4e-call-person)
 (define-key teams4e-action-map (kbd "N") #'teams4e-copy-view-chat-names)
 (define-key teams4e-action-map (kbd "f") #'teams4e-forward-message)
 (define-key teams4e-action-map (kbd "F") #'teams4e-forward-to-people)
@@ -5037,6 +5018,8 @@ shared by the terminal Teams client."
             ("Export complete Markdown" . teams4e-export-current-thread)
             ("Copy conversation name" . teams4e-copy-chat-name)
             ("Show chat participants" . teams4e-show-participants)
+            ("Toggle Teams presence" . teams4e-presence-mode)
+            ("Call one person in Teams" . teams4e-call-person)
             ("Copy all chat names in this view" . teams4e-copy-view-chat-names)
             ("Copy complete Markdown" .
              teams4e-copy-current-thread-markdown)
