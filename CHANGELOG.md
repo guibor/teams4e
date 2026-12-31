@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Start the calendar with a compact day plan. See now, next, time left, the
+  longest gap and pending invitations. Use `D` for the detailed view, `RET`
+  to book an opening and `p` in the reader for guest responses. The planning
+  grid includes early and late meetings; `z` shows all hours. Refresh stale
+  calendars in the background, keeping known events on partial results.
+- Edit a timed occurrence you own with `e` and review before saving. Use `a x`
+  to delete a personal appointment or cancel a meeting with guests. Update
+  the Graph backend for version checks and the new commands.
+
 - Toggle presence with `a S` and call one person with `a V`. In the participant
   list use `S` and `v`. Teams meeting joins prefer the desktop client.
   Update the Graph backend for the batched presence lookup.

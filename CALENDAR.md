@@ -7,6 +7,21 @@ events, invitations, and each recurring occurrence in the displayed range.
 
 ## Daily Use
 
+Start with `t`. Look for **NOW**, **NEXT**, the number of unanswered invitations
+and the longest opening left today. In the default day plan, `j` and `k` include
+free slots. `RET` on an opening starts a draft there. `RET` on a meeting shows
+the invitation, where `p` expands guest responses. `TAB` on **Summary** shows
+the action lists without folding the timeline. `D` switches to the detailed
+agenda. The same snapshot drives both layouts.
+
+For example, for a Sunday through Thursday workweek, 08:00 to 18:00 local:
+
+```elisp
+(setq teams4e-calendar-work-days '(0 1 2 3 4)
+      teams4e-calendar-work-hours '(8 . 18)
+      teams4e-calendar-start-layout 'compact) ; or 'detailed
+```
+
 The default is a chronological, day-grouped agenda covering seven days from
 today, not the remainder of the calendar week. Thursday therefore includes the
 following Monday, Tuesday, and Wednesday. `t` starts a fresh seven-day window
@@ -24,7 +39,8 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `h / l`, `H / L` | Center on the previous / next highlighted day heading; no fetch inside the loaded range |
 | `[ / ]` | Previous / next day, week, or month |
 | `d / w / m` | Day / week / month agenda |
-| `S` | Toggle compact / duration-scaled agenda blocks locally |
+| `D` | Switch between the day plan and detailed agenda |
+| `S` | Toggle duration scaling in the detailed agenda |
 | `F` | Choose a future free slot of at least 30 minutes in this range |
 | `C-u F` | Choose a different minimum free duration |
 | `s` | Jump to a visible meeting through completion, without changing filters |
@@ -40,17 +56,19 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `N` | Ongoing / next timed slot; tomorrow after today\'s last slot |
 | `.`, `G` | Choose a date using Org's date reader and calendar |
 | `TAB` | Fold / unfold a Summary heading or conflict group; no effect on the timeline |
-| `RET` | Read an event or activate its action button |
+| `RET` | Read an event, start a draft at a free slot, or activate a button |
 | `/` | Filter subject, location, or organizer; empty input clears |
 | `x` | Include / hide declined and cancelled events |
 | `c` | Choose a calendar returned by Microsoft Graph |
 | `+` | Draft a timed invitation, compare calendars, or save an appointment |
 | `a` | Invitation action menu: `a` accept, `t` tentative, `d` decline, `f` Follow in Outlook, `r` change time |
-| `a x` | Cancel a meeting you organized and notify attendees, after confirmation |
+| `e`, `a e` | Edit a timed event you own; review before saving |
+| `a x` | Confirm cancellation with attendees, or delete your appointment without guests |
+| `a V` | Choose one person to call directly in Teams |
 | `f`, `a f` | Open the invitation in Outlook; click Follow there |
 | `r`, `A` | Availability workspace: propose a time, or reschedule your own event |
 | `T` | Open the invite's Teams chat directly, without scanning recents |
-| `v` | Join an online meeting |
+| `v` | Join a Teams meeting in the desktop client by default |
 | `o` / `O` | Open Outlook desktop / Outlook on the web |
 | `C` | Org capture: title, link, time, location, and event ID |
 | `g` | Refresh the displayed range |
@@ -67,7 +85,9 @@ selected calendar. A loading or incomplete range does not produce a plan.
 **Time grid** (`teams4e-calendar-planner`). Each column is one local day.
 Use `h/l` to move between days, including beyond the visible columns on a
 narrow screen, and `j/k` or `M-j/M-k` to move by half an hour. The grid uses
-your configured working hours. The header shows exact times and full titles.
+your configured working hours and extends to include early or late timed
+commitments. `z` toggles all 24 hours. `[` / `]` move by a range, `.` goes to a
+date, and `t` returns to today. The header shows exact times and full titles.
 `|` continues a meeting. `!` marks an actual overlap. Two short, back-to-back
 meetings in one cell count as separate events, not a clash. `RET` opens an
 invitation or lets you choose which one to read.
@@ -78,7 +98,7 @@ any cell in it and press `+` or `RET` for a meeting, or `B` for a focus block.
 The form starts at your selection, not the beginning of the gap. Check
 guests' availability with `f` in the form. Nothing is submitted here.
 Off days, clock-change cells and partial gaps are not offered as free.
-Use the agenda for exact short gaps and events outside working hours.
+Use `F` to choose an exact opening, including one between half hours.
 
 **Invitations** (`teams4e-calendar-invitations`). The inbox groups upcoming
 blocking invitations into unanswered with overlaps, other unanswered, and
@@ -111,6 +131,25 @@ before confirming. The backend checks ownership again and requests
 for that occurrence only. An empty note still notifies attendees. If the
 outcome is uncertain, check Outlook before retrying. Plain `x` still only
 toggles visibility of declined and cancelled events.
+
+### Editing An Event
+
+Refresh with `g` after upgrading both the Lisp and Graph backend. On a timed
+event you organize, `e` opens the form for **that occurrence only**. Change
+the title, time, guests, location or availability. Use `f` to compare
+availability. Press `C-c C-c` to review the differences, `q` to revise, or
+`C-c C-c` again to save. Changes may notify guests. The backend checks the
+event version before writing. If another client changed it, refresh and
+review the new version first. The invitation body, Teams link and recurrence
+rules are not rewritten. Whole series and all-day edits are not supported.
+
+`a x` on a timed personal appointment without guests offers to delete the
+selected occurrence. It checks ownership, version and guests again. This is
+separate from cancelling a meeting with attendees.
+
+`v` uses the desktop app for supported Teams links. Set
+`teams4e-meeting-join-in-app` to nil to use the browser instead. `a V` calls
+one person, not the entire meeting. Follow still requires the Outlook handoff.
 
 ### Overview And Actions
 
@@ -288,7 +327,7 @@ filtering do not fetch anything. `H/L` reach day headings. From a day heading or
 inside a summary, `j/k` visit the Summary heading, free-time summary, category
 headings, meeting titles, and expanded conflict entries in display order.
 Metadata and action-button lines do not create extra stops. Once in the timeline,
-they move between timeline event titles, skipping gaps and summaries. `M-j/M-k`
+they visit event titles and, in the day plan only, free gaps. `M-j/M-k`
 are aliases in both ordinary Emacs and Evil normal/motion states; `t` recenters
 on now.
 
@@ -383,8 +422,12 @@ changes, all-day moves, and cancelled events remain in Outlook; a series master
 cannot be moved accidentally. Outlook can reject an occurrence moved across
 adjacent occurrences. Prohibited attendee proposals remain prohibited.
 
-Reopening `teams4e-calendar` resumes the buffer without a request. Use a prefix
-argument to refresh. Filtering is entirely local. Visiting a different date
+Reopening `teams4e-calendar` resumes the buffer. A visible or reopened agenda
+refreshes in the background when the data is five minutes old by default.
+Set `teams4e-calendar-refresh-interval` to nil for manual refresh only, or to
+a number of seconds (minimum 60). A partial refresh keeps the existing week
+visible with a warning, without claiming that any slot is free. Use `g` or a
+prefix argument to refresh. Filtering is entirely local. Visiting a different date
 range replaces the single loaded snapshot. This is not a persistent offline
 calendar database: an existing buffer remains readable offline, but a new range
 requires a working token and network.

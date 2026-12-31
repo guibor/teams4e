@@ -15,6 +15,7 @@
 (require 'hl-line)
 
 (autoload 'teams4e-calendar-create "teams4e-calendar-create" nil t)
+(autoload 'teams4e-calendar-edit "teams4e-calendar-create" nil t)
 (autoload 'teams4e-calendar-block-time "teams4e-calendar-create" nil t)
 (autoload 'teams4e-calendar-ui--insert-overview "teams4e-calendar-ui")
 (autoload 'teams4e-calendar-overview "teams4e-calendar-ui" nil t)
@@ -23,6 +24,7 @@
 (autoload 'teams4e-calendar-planner "teams4e-calendar-plan" nil t)
 (autoload 'teams4e-calendar-invitations "teams4e-calendar-plan" nil t)
 (autoload 'teams4e-calendar-clashes "teams4e-calendar-plan" nil t)
+(autoload 'teams4e-people-call-invite "teams4e-people")
 
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function evil-local-set-key "evil-core" (state key def))
@@ -35,6 +37,18 @@
 (defcustom teams4e-calendar-default-view 'week
   "Initial agenda range."
   :type '(choice (const day) (const week) (const month))
+  :group 'teams4e-calendar)
+
+(defcustom teams4e-calendar-start-layout 'compact
+  "Layout for a new calendar.  Toggle the current buffer with D.
+Compact keeps each meeting on one row and folds the optional day summaries.
+Detailed shows the range overview, expanded summaries and extra metadata."
+  :type '(choice (const compact) (const detailed)) :group 'teams4e-calendar)
+
+(defcustom teams4e-calendar-refresh-interval 300
+  "Refresh a visible calendar after this many seconds, or nil for manual only.
+Reopening a stale view uses the same rule.  Hidden calendars do not poll."
+  :type '(choice (const :tag "Manual only" nil) (integer :tag "Seconds (minimum 60)"))
   :group 'teams4e-calendar)
 
 (defcustom teams4e-calendar-week-start 'selected-day
@@ -72,6 +86,14 @@ The URL is appended as one argument.  No background-tab guarantee is possible."
 (defconst teams4e-calendar--buffer-name "*Teams Calendar*")
 (defconst teams4e-calendar--detail-name "*Teams Calendar Event*")
 (defvar-local teams4e-calendar--events nil)
+(defvar-local teams4e-calendar--compact-p nil)
+(defvar-local teams4e-calendar--loaded-at nil)
+(defvar-local teams4e-calendar--attempted-at nil)
+(defvar-local teams4e-calendar--timer nil)
+(defvar-local teams4e-calendar--overview-visible nil)
+(defvar-local teams4e-calendar--pending-writes nil)
+(defvar teams4e-calendar--parsed-times nil
+  "Ephemeral index of parsed event times during one render.")
 (defvar-local teams4e-calendar--date nil)
 (defvar-local teams4e-calendar--week-anchor nil
   "Start of the rolling week, kept stable while navigating its days.")
@@ -87,6 +109,7 @@ The URL is appended as one argument.  No background-tab guarantee is possible."
 (defvar-local teams4e-calendar--loading nil)
 (defvar-local teams4e-calendar--owner nil)
 (defvar-local teams4e-calendar--event-id nil)
+(defvar-local teams4e-calendar--guests-open nil)
 (defvar-local teams4e-calendar--after-render-hook nil)
 (defvar-local teams4e-calendar--focus nil)
 (defvar-local teams4e-calendar--focus-day-heading nil)
@@ -126,10 +149,19 @@ The URL is appended as one argument.  No background-tab guarantee is possible."
         (mapcar (lambda (time) (format-time-string "%Y-%m-%dT%H:%M:%SZ" time t))
                 (teams4e-calendar--range))))
 
-(defun teams4e-calendar--time (event field)
-  "Read EVENT FIELD as an absolute instant."
+(defun teams4e-calendar--parse-time (event field)
   (when-let ((value (teams4e--event-date-time event field)))
     (condition-case nil (date-to-time value) (error nil))))
+
+(defun teams4e-calendar--time (event field)
+  "Read EVENT FIELD as an absolute instant, parsing once per render."
+  (if (and teams4e-calendar--parsed-times (memq field '(start end)))
+      (let ((pair (or (gethash event teams4e-calendar--parsed-times)
+                      (puthash event (cons (teams4e-calendar--parse-time event 'start)
+                                          (teams4e-calendar--parse-time event 'end))
+                               teams4e-calendar--parsed-times))))
+        (if (eq field 'start) (car pair) (cdr pair)))
+    (teams4e-calendar--parse-time event field)))
 
 (defun teams4e-calendar--line (text)
   "Make untrusted calendar TEXT a single display line."
@@ -217,9 +249,15 @@ Blocks have at least two and at most twelve lines, excluding text wrapping.
 Durations are clipped to the displayed day."
   :type 'natnum :group 'teams4e-calendar)
 
-(defface teams4e-calendar-busy '((t :inherit font-lock-keyword-face))
+(defface teams4e-calendar-busy
+  '((((class color) (background dark)) :foreground "#9bcaff")
+    (((class color) (background light)) :foreground "#164e86")
+    (t :inherit font-lock-keyword-face))
   "Busy event times." :group 'teams4e-calendar)
-(defface teams4e-calendar-tentative '((t :inherit font-lock-constant-face))
+(defface teams4e-calendar-tentative
+  '((((class color) (background dark)) :foreground "#e7bcff")
+    (((class color) (background light)) :foreground "#76418b")
+    (t :inherit font-lock-constant-face))
   "Tentative availability, independent of RSVP." :group 'teams4e-calendar)
 (defface teams4e-calendar-out-of-office '((t :inherit font-lock-warning-face))
   "Out-of-office event times." :group 'teams4e-calendar)
@@ -250,9 +288,18 @@ Durations are clipped to the displayed day."
         ("workingElsewhere" '("Working elsewhere" teams4e-calendar-elsewhere nil))
         (_ '("Availability unknown" shadow t))))))
 
-(defface teams4e-calendar-conflict '((t :inherit warning :weight bold))
+(defface teams4e-calendar-conflict
+  '((((class color) (background dark)) :foreground "#ffba88" :weight bold)
+    (((class color) (background light)) :foreground "#9c3717" :weight bold)
+    (t :inherit warning :weight bold))
   "Overlap labels, separate from an event's availability color."
   :group 'teams4e-calendar)
+
+(defface teams4e-calendar-opening
+  '((((class color) (background dark)) :foreground "#9bdfbc")
+    (((class color) (background light)) :foreground "#176040")
+    (t :inherit success))
+  "Free time totals and other availability text." :group 'teams4e-calendar)
 
 (defun teams4e-calendar--busy-intervals (start end)
   "Return (START END EVENT) intervals blocking the range START to END.
@@ -316,7 +363,8 @@ Keep original segment numbers so labels still refer to the conflict details."
 Summaries open and conflicts close by default.  Day folding is not supported."
   (when (memq (car-safe key) '(summary conflict))
     (let ((state (assoc key teams4e-calendar--fold-state)))
-      (if state (eq (cdr state) 'open) (eq (car key) 'summary)))))
+      (if state (eq (cdr state) 'open)
+        (and (eq (car key) 'summary) (not teams4e-calendar--compact-p))))))
 
 (defun teams4e-calendar--find-item (key)
   "Find the rendered row identified by KEY, without relying on its position."
@@ -341,11 +389,21 @@ Elsewhere do nothing; days and their timelines are never folded."
       (teams4e-calendar--render))))
 
 (defun teams4e-calendar-activate ()
-  "Activate an event action at point, or open the selected invitation."
+  "Open the invitation, draft at a free time or expand the selected section."
   (interactive)
-  (if-let ((button (button-at (point))))
-      (button-activate button)
-    (teams4e-calendar-open-event)))
+  (cond ((button-at (point)) (button-activate (button-at (point))))
+        ((eq (car-safe (get-text-property (point) 'teams4e-calendar-item)) 'slot)
+         (teams4e-calendar-create))
+        ((get-text-property (point) 'teams4e-calendar-section)
+         (teams4e-calendar-toggle-section))
+        (t (teams4e-calendar-open-event))))
+
+(defun teams4e-calendar-toggle-layout ()
+  "Switch between the day plan and detailed agenda without fetching."
+  (interactive)
+  (setq teams4e-calendar--compact-p (not teams4e-calendar--compact-p)
+        teams4e-calendar--focus nil)
+  (teams4e-calendar--render))
 
 (defun teams4e-calendar--action-button (label command id)
   "Insert LABEL invoking COMMAND for canonical event ID in this agenda."
@@ -477,13 +535,15 @@ Only the summary heading folds the summary; the timeline always stays visible."
         (push event (alist-get group groups))))
     (setq groups (mapcar (lambda (entry) (cons (car entry) (nreverse (cdr entry)))) groups))
     (let ((start (point)))
-      (insert (propertize (format "  Summary [%s]  |  %d need response  |  %d conflicts"
-                                  (if open "-" "+") (length (alist-get 'unanswered groups))
-                                  (length conflicts))
-                          'face 'bold)
-              (if gaps (propertize (concat "  |  FREE " duration)
-                                   'face 'teams4e-calendar-free-slot) "")
-              "\n")
+      (if teams4e-calendar--compact-p
+          (teams4e-calendar--plan-summary day open gaps (length (alist-get 'unanswered groups)))
+        (insert (propertize (format "  Summary [%s]  |  %d need response  |  %d conflicts"
+                                    (if open "-" "+") (length (alist-get 'unanswered groups))
+                                    (length conflicts))
+                            'face 'bold)
+                (if gaps (propertize (concat "  |  FREE " duration)
+                                     'face 'teams4e-calendar-free-slot) "")
+                "\n"))
       (add-text-properties start (point)
                            (list 'teams4e-calendar-item key 'teams4e-calendar-section key)))
     (when open
@@ -515,6 +575,38 @@ Only the summary heading folds the summary; the timeline always stays visible."
       (teams4e-calendar--insert-summary-group "Accepted" (alist-get 'accepted groups) key nil conflicts)
       (teams4e-calendar--insert-summary-group "Organizing" (alist-get 'organizing groups) key))
     (put-text-property summary-start (point) 'teams4e-calendar-summary t)
+    (when (or open (not teams4e-calendar--compact-p)) (insert "\n"))))
+
+(defun teams4e-calendar--duration-label (seconds)
+  "Format a positive duration for narrow rows."
+  (let ((minutes (floor (/ seconds 60))))
+    (cond ((< minutes 60) (format "%dm" minutes))
+          ((zerop (% minutes 60)) (format "%dh" (/ minutes 60)))
+          (t (format "%dh%02dm" (/ minutes 60) (% minutes 60))))))
+
+(defun teams4e-calendar--plan-summary (day open gaps unanswered)
+  "Show usable time left on DAY, not free minutes already in the past."
+  (let* ((now (float-time))
+         (future (cl-loop for (start end) in gaps
+                          for usable = (teams4e-calendar--usable-slot-start start)
+                          when (> end usable) collect (cons usable end)))
+         (longest (car (sort future (lambda (a b) (> (- (cdr a) (car a))
+                                                    (- (cdr b) (car b))))))))
+    (insert (propertize (if open "  [-] Summary" "  [+] Summary") 'face 'shadow))
+    (when (> unanswered 0)
+      (insert (propertize (format "    %d to reply" unanswered) 'face 'warning)))
+    (cond
+     (longest
+      (insert (propertize
+               (format "    %s free    Longest %s-%s"
+                       (teams4e-calendar--duration-label
+                        (cl-loop for (a . b) in future sum (- b a)))
+                       (format-time-string "%H:%M" (car longest))
+                       (format-time-string "%H:%M" (cdr longest)))
+               'face 'teams4e-calendar-opening)))
+     ((and (> (float-time (teams4e-calendar--midnight day 1)) now)
+           (teams4e-calendar--free-gaps-available-p day))
+      (insert (propertize "    No remaining openings" 'face 'shadow))))
     (insert "\n")))
 
 (defun teams4e-calendar--duration-minutes (start end day)
@@ -526,6 +618,7 @@ Only the summary heading folds the summary; the timeline always stays visible."
 (defun teams4e-calendar-toggle-duration ()
   "Toggle duration-scaled blocks locally without fetching calendar data."
   (interactive)
+  (setq teams4e-calendar--compact-p nil)
   (setq-local teams4e-calendar-duration-scaled (not teams4e-calendar-duration-scaled))
   (teams4e-calendar--render))
 
@@ -902,9 +995,68 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
           (set-window-hscroll window (plist-get state :hscroll))
           (set-window-vscroll window (plist-get state :vscroll) t))))))
 
+(defun teams4e-calendar--compact-row (event day start end availability conflicts ongoing next)
+  "Insert a single timeline row.  NEXT marks the next blocking appointment."
+  (let* ((now (float-time))
+         (elapsed (<= end now))
+         (personal (teams4e--get event 'isOrganizer))
+         (location (teams4e--dig event 'location 'displayName))
+         (blocks (nth 2 availability))
+         (unanswered (eq (teams4e-calendar--summary-group event) 'unanswered))
+         (face (cond (elapsed 'shadow) ((not event) 'success)
+                     (t (cadr availability))))
+         (status (cond ((not event) (if elapsed "Past" "FREE"))
+                       ((not blocks) (car availability))
+                       ((equal (teams4e--get event 'showAs) "oof") "Out of office")
+                       (unanswered "Reply")
+                       ((and personal (not (teams4e--get event 'attendees))) "Personal")
+                       (t (teams4e-calendar--status event))))
+         (time (if event (teams4e-calendar--time-label event day)
+                 (format "%s - %s" (format-time-string "%H:%M" start)
+                         (if (equal "00:00" (format-time-string "%H:%M" end))
+                             "24:00" (format-time-string "%H:%M" end))))))
+    (insert (propertize (cond ((and ongoing (or blocks (not event))) " NOW  ")
+                              (next " NEXT ") (t "      "))
+                        'face '(:inherit teams4e-calendar-busy :weight bold))
+            (propertize (format "%-15s" time) 'face face)
+            (propertize (format "%-13s " status)
+                        'face (cond (elapsed 'shadow) (unanswered 'teams4e-calendar-conflict)
+                                    ((and event blocks) 'shadow) (t face))))
+    (when conflicts
+      (insert (propertize (concat "[" (string-join conflicts ",") "] ")
+                          'face 'teams4e-calendar-conflict)))
+    (if event
+        (progn
+          (insert (propertize (teams4e-calendar--line (or (teams4e--get event 'subject) "(Untitled)"))
+                              'face (cond ((or elapsed (not blocks)) 'shadow)
+                                          ((or ongoing next) 'bold) (t 'default))))
+          (when (and location (not (string-blank-p location))
+                     (not (string-match-p "\\`\\(?:Microsoft \\)?Teams \\(?:Meeting\\|Call\\)\\'" location)))
+            (insert (propertize (concat "   " (teams4e-calendar--line location)) 'face 'shadow))))
+      (insert (propertize
+               (concat (teams4e-calendar--duration-label (- end (if ongoing now start)))
+                       (if ongoing " left" ""))
+               'face face)))
+    (insert "\n")))
+
+(defun teams4e-calendar--header ()
+  "Describe the selected day, server freshness and primary views."
+  (concat " Calendar   "
+          (format-time-string "%a %d %b"
+                              (or (get-text-property (point) 'teams4e-calendar-day-time)
+                                  teams4e-calendar--date))
+          (cond (teams4e-calendar--loading "   Updating...")
+                (teams4e-calendar--error "   Incomplete")
+                (teams4e-calendar--loaded-at
+                 (format-time-string "   Updated %H:%M" teams4e-calendar--loaded-at)))
+          (unless (string-empty-p teams4e-calendar--filter) (concat "   /" teams4e-calendar--filter))
+          (when teams4e-calendar--id (concat "   " teams4e-calendar--name))
+          "     t Now    P Week    i Invites    X Clashes    + New    ? More"))
+
 (defun teams4e-calendar--render ()
   "Render the snapshot, preserving the selected occurrence and day."
   (let* ((inhibit-read-only t)
+         (teams4e-calendar--parsed-times (make-hash-table :test #'eq))
          (anchor (teams4e-calendar--position-anchor (point)))
          (windows (teams4e-calendar--window-anchors))
          (range (teams4e-calendar--range))
@@ -920,6 +1072,8 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                 (if teams4e-calendar--error " | Incomplete" "")
                 (unless (string-empty-p teams4e-calendar--filter)
                   (concat " | " teams4e-calendar--filter))))
+    (when teams4e-calendar--compact-p
+      (setq header-line-format '(:eval (teams4e-calendar--header))))
     (insert (propertize
              (format "%s - %s  (%s)\n\n"
                      (format-time-string "%a %d %b %Y" day)
@@ -929,7 +1083,8 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
              'face 'bold))
     (when teams4e-calendar--error
       (insert (propertize (concat teams4e-calendar--error "\n\n") 'face 'warning)))
-    (teams4e-calendar-ui--insert-overview)
+    (when (or (not teams4e-calendar--compact-p) teams4e-calendar--overview-visible)
+      (teams4e-calendar-ui--insert-overview))
     (while (time-less-p day (cadr range))
       (let* ((day-start (point))
              (section (teams4e-calendar--day-key day))
@@ -938,6 +1093,7 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
              (events (and loaded (teams4e-calendar--day-events day)))
              (gaps (teams4e-calendar--free-gaps day))
              (conflicts (teams4e-calendar--conflicts day))
+             next-shown
              (rows (append
                     (mapcar (lambda (event)
                               (list (float-time (teams4e-calendar--time event 'start))
@@ -955,9 +1111,9 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                                                           (if (= (length conflicts) 1) "" "s")) "")
                                     "\n")
                             'teams4e-calendar-item section
-                            'face '(:inherit font-lock-keyword-face :weight bold)))
-        (when loaded
-          (teams4e-calendar--insert-day-map day conflicts)
+                            'face '(:inherit teams4e-calendar-busy :weight bold)))
+        (when (and loaded (or rows (not teams4e-calendar--compact-p)))
+          (unless teams4e-calendar--compact-p (teams4e-calendar--insert-day-map day conflicts))
           (teams4e-calendar--insert-day-summary day events gaps conflicts))
         (dolist (row (sort rows (lambda (a b) (< (car a) (car b)))))
           (pcase-let* ((`(,start-time ,end-time ,event) row)
@@ -970,7 +1126,13 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                        (ongoing (and today (not (teams4e--get event 'isAllDay))
                                      (<= start-time (float-time))
                                      (< (float-time) end-time))))
-            (insert (propertize
+            (if teams4e-calendar--compact-p
+                (teams4e-calendar--compact-row
+                 event day start-time end-time availability conflict-labels ongoing
+                 (and today event (not next-shown) (nth 2 availability)
+                      (not (teams4e--get event 'isAllDay))
+                      (> start-time (float-time)) (setq next-shown t)))
+              (insert (propertize
                      (format "%s %-15s "
                              (if ongoing ">" " ")
                              (if event (teams4e-calendar--time-label event day)
@@ -986,13 +1148,13 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                         (propertize (concat "  [" (string-join conflict-labels ", ") "]")
                                     'face 'teams4e-calendar-conflict)
                       "")
-                    "\n")
+                    "\n"))
             (add-text-properties start (point)
                                  (list 'teams4e-calendar-row-start start-time
                                        'teams4e-calendar-row-end end-time
                                        'teams4e-calendar-all-day (teams4e--get event 'isAllDay)
                                        'teams4e-calendar-event-start (and event t)))
-            (when event
+            (when (and event (not teams4e-calendar--compact-p))
               (insert "                  "
                       (propertize (car availability) 'face face)
                       (propertize
@@ -1012,7 +1174,7 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                                                    start-time end-time day)))))
                        'face 'shadow)
                       "\n"))
-            (when (and teams4e-calendar-duration-scaled
+            (when (and teams4e-calendar-duration-scaled (not teams4e-calendar--compact-p)
                        (not (teams4e--get event 'isAllDay)))
               (let ((height (min 12 (max 2 (ceiling
                                             (/ (teams4e-calendar--duration-minutes
@@ -1028,10 +1190,13 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
                                          'mouse-face 'highlight))
               ;; Include the newline: :extend then paints the whole available band.
               (add-text-properties start (point)
-                                   (list 'face 'teams4e-calendar-free-slot
+                                   (list 'face (if (and teams4e-calendar--compact-p
+                                                        (<= end-time (float-time)))
+                                                   'shadow 'teams4e-calendar-free-slot)
                                          'teams4e-calendar-item
                                          (list 'slot section start-time end-time))))))
-        (unless rows
+        (unless (or rows (and teams4e-calendar--compact-p loaded
+                              (not teams4e-calendar--error) (string-empty-p teams4e-calendar--filter)))
           (insert (propertize
                    (cond ((not loaded) "  Not loaded\n")
                          (teams4e-calendar--error "  No events returned (incomplete)\n")
@@ -1057,11 +1222,53 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
   (teams4e--cancel-process teams4e-calendar--request)
   (setq teams4e-calendar--request nil))
 
-(defun teams4e-calendar-refresh ()
-  "Explicitly fetch the displayed calendar range, with no chat enumeration."
+(defun teams4e-calendar--stop ()
+  "Stop only this agenda's reads and clock."
+  (when (timerp teams4e-calendar--timer) (cancel-timer teams4e-calendar--timer))
+  (setq teams4e-calendar--timer nil)
+  (teams4e-calendar--cancel))
+
+(defun teams4e-calendar--due-p ()
+  "Refresh on demand, with a cooldown even for failed requests."
+  (and teams4e-calendar-refresh-interval teams4e-calendar--attempted-at
+       (not teams4e-offline-mode) (not teams4e-calendar--loading)
+       (not teams4e-calendar--pending-writes)
+       (>= (- (float-time) (float-time teams4e-calendar--attempted-at))
+           (max 60 teams4e-calendar-refresh-interval))))
+
+(defun teams4e-calendar--tick (owner)
+  "Update time labels and stale data only for a visible OWNER or planning view."
+  (when (and (buffer-live-p owner) (not (active-minibuffer-window))
+             (or (get-buffer-window owner 'visible)
+                 (seq-some (lambda (window)
+                             (with-current-buffer (window-buffer window)
+                               (and (derived-mode-p 'teams4e-calendar-plan-mode)
+                                    (eq teams4e-calendar--owner owner))))
+                           (window-list nil 'nomini))))
+    (with-current-buffer owner
+      (when (and (derived-mode-p 'teams4e-calendar-mode)
+                 (not (or teams4e-calendar--loading (use-region-p))))
+        (cond ((teams4e-calendar--due-p) (teams4e-calendar-refresh t))
+              ((and teams4e-calendar--compact-p teams4e-calendar--loaded-at
+                    (let ((range (teams4e-calendar--range)) (now (current-time)))
+                      (and (not (time-less-p now (car range))) (time-less-p now (cadr range)))))
+               (teams4e-calendar--render)))))))
+
+(defun teams4e-calendar-refresh (&optional background)
+  "Fetch the displayed range only.  BACKGROUND keeps the last view on screen."
   (interactive)
   (teams4e--require-online)
   (teams4e-calendar--cancel)
+  ;; Roll a previous day's live agenda forward, never an explicitly browsed date.
+  (when (and background teams4e-calendar--loaded-at
+             (eq teams4e-calendar--view 'week)
+             (eq teams4e-calendar-week-start 'selected-day)
+             (equal teams4e-calendar--week-anchor
+                    (teams4e-calendar--midnight teams4e-calendar--loaded-at))
+             (equal teams4e-calendar--week-anchor (teams4e-calendar--midnight teams4e-calendar--date))
+             (not (equal teams4e-calendar--week-anchor (teams4e-calendar--midnight (current-time)))))
+    (setq teams4e-calendar--week-anchor nil teams4e-calendar--date (current-time)
+          teams4e-calendar--focus teams4e-calendar--date))
   (when (eq teams4e-calendar--view 'week)
     (setq teams4e-calendar--week-anchor (car (teams4e-calendar--range))))
   (let* ((buffer (current-buffer))
@@ -1070,8 +1277,11 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
          (args (append (list "teams" "calendar" "view"
                              "--start" (nth 1 key) "--end" (nth 2 key))
                        (when (car key) (list "--calendarId" (car key))))))
-    (setq teams4e-calendar--error nil teams4e-calendar--loading t)
-    (teams4e-calendar--render)
+    (setq teams4e-calendar--error nil teams4e-calendar--loading t
+          teams4e-calendar--attempted-at (current-time))
+    (if (and background (equal key teams4e-calendar--loaded-key))
+        (force-mode-line-update)
+      (teams4e-calendar--render))
     (setq teams4e-calendar--request
           (teams4e--run-json
            args
@@ -1079,16 +1289,23 @@ When DAY-HEADING is `upcoming', exclude ended timed rows."
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
                  (when (= generation teams4e-calendar--generation)
-                   (setq teams4e-calendar--events (teams4e--get payload 'events)
+                   (let ((complete (eq t (teams4e--get payload 'complete))))
+                     ;; A failed second page must not erase the rest of a known week.
+                     (when (or complete (not (equal key teams4e-calendar--loaded-key))
+                               (null teams4e-calendar--events))
+                       (setq teams4e-calendar--events (teams4e--get payload 'events)))
+                     (setq teams4e-calendar--loaded-at (when complete (current-time))
                          teams4e-calendar--loaded-key key
                          teams4e-calendar--request nil
                          teams4e-calendar--loading nil
                          teams4e-calendar--error
-                         (unless (eq t (teams4e--get payload 'complete))
-                           (or (teams4e--get payload 'error) "Incomplete calendar response")))
-                   (teams4e-calendar--render)))))
+                         (unless complete
+                           (concat "Incomplete calendar; events may be stale. "
+                                   (or (teams4e--get payload 'error) "Refresh with g.")))))
+                   (teams4e-calendar--render)
+                   (teams4e-calendar--refresh-reader buffer)))))
            (lambda (status detail)
-             (teams4e--report-error args status detail)
+             (teams4e--report-error args status detail background)
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
                  (when (= generation teams4e-calendar--generation)
@@ -1209,7 +1426,12 @@ working hours start on tomorrow instead.  Empty days land on their heading."
     (setq teams4e-calendar--date (teams4e-calendar--midnight date (or count 1))
           teams4e-calendar--focus teams4e-calendar--date
           teams4e-calendar--focus-day-heading t)
-    (teams4e-calendar--show-range)))
+    (if (and (equal (teams4e-calendar--key) teams4e-calendar--loaded-key)
+             (not teams4e-calendar--loading))
+        (progn
+          (teams4e-calendar--focus-time teams4e-calendar--date t)
+          (setq teams4e-calendar--focus nil teams4e-calendar--focus-day-heading nil))
+      (teams4e-calendar--show-range))))
 
 (defun teams4e-calendar-previous-day (&optional count)
   "Move COUNT days backward."
@@ -1234,9 +1456,11 @@ Stay put at the boundary."
       (let ((candidate (get-text-property (point) 'teams4e-calendar-item)))
         (when (and candidate (not (equal item candidate))
                    (not (equal candidate (get-text-property (1- (point)) 'teams4e-calendar-item)))
-                   (if summary
-                       (not (eq (car-safe candidate) 'slot))
-                     (eq (car-safe candidate) 'event)))
+                   (cond (summary (or teams4e-calendar--compact-p
+                                      (not (eq (car-safe candidate) 'slot))))
+                         (teams4e-calendar--compact-p
+                          (memq (car-safe candidate) '(event slot)))
+                         (t (eq (car-safe candidate) 'event))))
           (setq found (point))))
       (unless found (forward-line step)))
     (goto-char (or found original))
@@ -1274,60 +1498,95 @@ Stay put at the boundary."
               (mapcar (lambda (item) (if (eq item old) merged item))
                       teams4e-calendar--events))))))
 
+(defun teams4e-calendar-toggle-guests ()
+  "Show or hide responses and addresses in the invitation reader."
+  (interactive)
+  (setq teams4e-calendar--guests-open (not teams4e-calendar--guests-open))
+  (teams4e-calendar--render-detail)
+  (when-let ((position (text-property-any (point-min) (point-max) 'teams4e-guest-section t)))
+    (goto-char position)))
+
+(defun teams4e-calendar--insert-guests (guests)
+  "Keep a long attendee list from pushing the agenda off screen."
+  (when guests
+    (let* ((names (cl-loop for guest in (append guests nil)
+                           collect (or (teams4e--dig guest 'emailAddress 'name)
+                                       (teams4e--dig guest 'emailAddress 'address) "?")))
+           (n (length names)))
+      (insert-text-button (format "%s %d participant%s" (if teams4e-calendar--guests-open "[-]" "[+]")
+                                  n (if (= n 1) "" "s"))
+                          'teams4e-guest-section t 'follow-link t
+                          'action (lambda (_) (teams4e-calendar-toggle-guests)))
+      (unless teams4e-calendar--guests-open
+        (insert "   " (truncate-string-to-width
+                       (string-join (seq-take names 3) ", ") 55 0 nil "...")
+                (if (> n 3) (format "  +%d" (- n 3)) "")))
+      (insert "\n")
+      (when teams4e-calendar--guests-open
+        (cl-mapc
+         (lambda (guest name)
+           (let ((mail (teams4e--dig guest 'emailAddress 'address))
+                 (response (teams4e--dig guest 'status 'response)))
+             (insert (propertize (format "  %-13s"
+                                         (pcase response
+                                           ("accepted" "Accepted") ("tentativelyAccepted" "Tentative")
+                                           ("declined" "Declined") ("organizer" "Organizer")
+                                           (_ "No reply")))
+                                 'face (if (equal response "accepted") 'teams4e-calendar-opening 'shadow))
+                     name (if (equal (teams4e--get guest 'type) "optional") " (optional)" ""))
+             (when (and mail (not (equal mail name))) (insert (propertize (format "  <%s>" mail) 'face 'shadow)))
+             (insert "\n")))
+         (append guests nil) names)))))
+
 (defun teams4e-calendar--render-detail ()
   "Render the selected event from its owning calendar buffer."
   (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
-               (inhibit-read-only t))
+               (inhibit-read-only t)
+               (start (teams4e-calendar--time event 'start))
+               (end (teams4e-calendar--time event 'end))
+               (organizer (teams4e--dig event 'organizer 'emailAddress 'name))
+               (location (teams4e--dig event 'location 'displayName))
+               (availability (teams4e-calendar--availability event)))
     (erase-buffer)
+    (setq header-line-format " Invitation    a Actions    p People    a V Call    C Capture    q Back")
     (insert (propertize (teams4e-calendar--line (teams4e--get event 'subject))
-                        'face '(:inherit bold :height 1.15)) "\n\n")
-    (dolist (field '(start end))
-      (when-let ((time (teams4e-calendar--time event field)))
-        (insert (format "%-10s%s\n" (capitalize (symbol-name field))
-                        (format-time-string "%a %d %b %Y  %H:%M %Z" time)))))
-    (when (teams4e--get event 'isAllDay) (insert "All-day event (end date exclusive)\n"))
-    (let ((availability (teams4e-calendar--availability event)))
-      (insert "Show as   " (propertize (car availability) 'face (cadr availability)) "\n"))
-    (insert "Status    " (teams4e-calendar--status event) "\n"
-            "Location  " (or (teams4e--dig event 'location 'displayName) "") "\n"
-            "Organizer " (or (teams4e--dig event 'organizer 'emailAddress 'name) "") "\n")
-    (when (teams4e--get event 'seriesMasterId)
-      (insert "Series    Recurring occurrence\n"))
+                        'face '(:inherit bold :height 1.15)) "\n")
+    (when (and start end)
+      (insert (format-time-string "%a %d %b %Y   %H:%M" start)
+              (format-time-string (if (equal (format-time-string "%F" start)
+                                             (format-time-string "%F" end))
+                                      " - %H:%M %Z" " - %a %d %b %Y %H:%M %Z") end)
+              (if (teams4e--get event 'isAllDay) "   All day (end exclusive)" "")
+              (if (teams4e--get event 'seriesMasterId) "   Recurring" "") "\n"))
+    (insert (propertize (teams4e-calendar--status event) 'face 'bold)
+            "   " (propertize (car availability) 'face (cadr availability))
+            (if organizer (concat "   " (teams4e-calendar--line organizer)) "")
+            (if (and location (not (string-blank-p location)))
+                (concat "   " (teams4e-calendar--line location)) "") "\n\n")
+    (cl-labels ((action (label command)
+                  (insert-text-button label 'follow-link t 'action (lambda (_) (funcall command)))
+                  (insert "   ")))
+      (unless (teams4e--get event 'isCancelled)
+        (when (and (not (teams4e--get event 'isOrganizer)) (teams4e--get event 'attendees))
+          (action "Accept" (lambda () (teams4e-calendar-respond "accepted")))
+          (action "Tentative" (lambda () (teams4e-calendar-respond "tentativelyAccepted")))
+          (action "Decline" (lambda () (teams4e-calendar-respond "declined")))
+          (when (teams4e-calendar--can-follow-p event)
+            (action "Follow in Outlook" #'teams4e-calendar-follow-in-outlook))
+          (insert "\n"))
+        (when (or (teams4e--dig event 'onlineMeeting 'joinUrl) (teams4e--get event 'onlineMeetingUrl))
+          (action "Join meeting" #'teams4e-calendar-join))
+        (when (teams4e-calendar--chat-id event)
+          (action "Teams chat" #'teams4e-calendar-open-chat))
+        (unless (teams4e--get event 'isAllDay)
+          (action (if (teams4e--get event 'isOrganizer) "Reschedule" "Propose time")
+                  #'teams4e-calendar-availability))
+        (when (teams4e-calendar--editable-p event) (action "Edit" #'teams4e-calendar-edit)))
+      (action "Actions" #'teams4e-calendar-event-actions))
     (insert "\n")
-    (insert-text-button "Actions" 'follow-link t
-                        'action (lambda (_) (teams4e-calendar-event-actions)))
-    (insert "   ")
-    (insert-text-button "Outlook app" 'follow-link t
-                        'action (lambda (_) (teams4e-calendar-open-outlook)))
-    (insert "   ")
-    (dolist (link `(("Outlook web" . ,(teams4e--get event 'webLink))
-                    ("Join meeting" . ,(or (teams4e--dig event 'onlineMeeting 'joinUrl)
-                                          (teams4e--get event 'onlineMeetingUrl)))))
-      (when (cdr link)
-        (insert-text-button (car link) 'follow-link t
-                            'action (let ((url (cdr link)))
-                                      (lambda (_) (teams4e--open-url-in-browser url))))
-        (insert "   ")))
-    (when (teams4e-calendar--can-follow-p event)
-      (insert-text-button "Follow in Outlook" 'follow-link t
-                          'action (lambda (_) (teams4e-calendar-follow-in-outlook)))
-      (insert "   "))
-    (when (teams4e-calendar--chat-id event)
-      (insert-text-button "Teams chat" 'follow-link t
-                          'action (lambda (_) (teams4e-calendar-open-chat)))
-      (insert "   "))
-    (insert-text-button (if (teams4e--get event 'isOrganizer)
-                            "Availability / reschedule" "Availability / propose time") 'follow-link t
-                        'action (lambda (_) (teams4e-calendar-availability)))
-    (insert "\n\n")
+    (teams4e-calendar--insert-guests (teams4e--get event 'attendees))
+    (insert "\n")
     (teams4e-calendar--insert-event-conflicts owner event)
-    (when (teams4e--get event 'attendees)
-      (insert (propertize "Participants\n" 'face 'bold))
-    (dolist (attendee (teams4e--get event 'attendees))
-      (insert "          " (or (teams4e--dig attendee 'emailAddress 'name) "")
-              " <" (or (teams4e--dig attendee 'emailAddress 'address) "") ">  "
-              (or (teams4e--dig attendee 'status 'response) "") "\n"))
-      (insert "\n"))
     (let ((body (teams4e--dig event 'body 'content)))
       (if (and body (equal (downcase (or (teams4e--dig event 'body 'contentType) "")) "html")
                (fboundp 'libxml-parse-html-region))
@@ -1342,11 +1601,14 @@ Stay put at the boundary."
   "Redraw the singleton reader when it refers to OWNER's current snapshot."
   (when-let ((reader (get-buffer teams4e-calendar--detail-name)))
     (with-current-buffer reader
-      (when (and (eq teams4e-calendar--owner owner)
-                 (ignore-errors (teams4e-calendar--context)))
-        (let ((position (point)))
-          (teams4e-calendar--render-detail)
-          (goto-char (min position (point-max))))))))
+      (when (eq teams4e-calendar--owner owner)
+        (if (ignore-errors (teams4e-calendar--context))
+            (let ((position (point)))
+              (teams4e-calendar--render-detail)
+              (goto-char (min position (point-max))))
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert "This event is no longer in the current calendar range.\n")))))))
 
 (defun teams4e-calendar-open-event ()
   "Open the singleton event reader; fetch its full body only on demand."
@@ -1364,12 +1626,14 @@ Stay put at the boundary."
       (teams4e--run-json
        (list "teams" "calendar" "event" "get" "--eventId" id)
        (lambda (payload)
-         (when (and (buffer-live-p owner)
+         (when (and (buffer-live-p owner) (equal id (teams4e--get payload 'id))
                     (= generation (buffer-local-value 'teams4e-calendar--generation owner)))
-           (with-current-buffer owner (teams4e-calendar--replace-event payload))
-           (when (and (buffer-live-p buffer)
-                      (equal id (buffer-local-value 'teams4e-calendar--event-id buffer)))
-             (with-current-buffer buffer (teams4e-calendar--render-detail)))))
+           ;; Do not overwrite a newer RSVP or edit with a late detail response.
+           (when (memq event (buffer-local-value 'teams4e-calendar--events owner))
+             (with-current-buffer owner (teams4e-calendar--replace-event payload))
+             (when (and (buffer-live-p buffer)
+                        (equal id (buffer-local-value 'teams4e-calendar--event-id buffer)))
+               (teams4e-calendar--refresh-reader owner)))))
        (lambda (_status detail)
          (message "Calendar details unavailable: %s" (or detail "request failed")))))))
 
@@ -1495,6 +1759,11 @@ Short meeting links without a thread ID cannot be resolved locally."
      (list "teams" "chat" "get" "--chatId" id)
      (lambda (chat) (teams4e-open-chat chat)))))
 
+(defun teams4e-calendar-call-person ()
+  "Call a single guest or the organizer instead of joining the meeting."
+  (interactive)
+  (teams4e-people-call-invite (cadr (teams4e-calendar--context))))
+
 (defun teams4e-calendar-join ()
   "Join the selected event, if it has an online meeting URL."
   (interactive)
@@ -1502,7 +1771,7 @@ Short meeting links without a thread ID cannot be resolved locally."
          (url (or (teams4e--dig event 'onlineMeeting 'joinUrl)
                   (teams4e--get event 'onlineMeetingUrl))))
     (unless url (user-error "This event has no online meeting link"))
-    (teams4e--open-url-in-browser url)))
+    (teams4e--join-url url)))
 
 (defun teams4e-calendar--read-response (event)
   "Choose an RSVP or the Outlook handoff for EVENT."
@@ -1514,6 +1783,27 @@ Short meeting links without a thread ID cannot be resolved locally."
          (choice (completing-read (if follow "Response (Follow opens Outlook): " "Response: ")
                                   choices nil t)))
     (or (cdr (assoc choice choices)) (user-error "Choose a response"))))
+
+(defun teams4e-calendar--write (owner id args success &optional failure)
+  "Run one reviewed write to ID without racing an automatic refresh for OWNER."
+  (when (buffer-live-p owner)
+    (with-current-buffer owner
+      (when (member id teams4e-calendar--pending-writes)
+        (user-error "An update is already pending for this event"))
+      (push id teams4e-calendar--pending-writes)))
+  (cl-labels ((finish ()
+                (when (buffer-live-p owner)
+                  (with-current-buffer owner
+                    (setq teams4e-calendar--pending-writes
+                          (delete id teams4e-calendar--pending-writes))))))
+    (condition-case err
+        (teams4e--run-json
+         args (lambda (result) (finish) (funcall success result))
+         (lambda (status detail)
+           (finish)
+           (if failure (funcall failure status detail)
+             (teams4e--report-error args status detail))))
+      (error (finish) (signal (car err) (cdr err))))))
 
 (defun teams4e-calendar-respond (&optional response)
   "Respond to the selected event, prompting when RESPONSE is nil.
@@ -1538,7 +1828,8 @@ Follow opens Outlook for manual completion and never sends an RSVP."
        (let ((comment (read-string (if (equal response "accepted")
                                        "Note (empty: accept without notifying): "
                                      "Note to organizer: "))))
-         (teams4e--run-json
+         (teams4e-calendar--write
+          owner (teams4e--get event 'id)
           (list "teams" "meeting" "respond" "--eventId" (teams4e--get event 'id)
                 "--response" response "--comment" comment)
           (lambda (payload)
@@ -1550,6 +1841,50 @@ Follow opens Outlook for manual completion and never sends an RSVP."
               (teams4e-calendar--refresh-reader owner))
             (message "Calendar response saved: %s" response)))))
       (_ (user-error "Unknown calendar response")))))
+
+(defun teams4e-calendar--editable-p (event)
+  "Only edit versioned, timed events you own, never a whole series."
+  (let ((id (teams4e--get event 'id)))
+    (and id (teams4e--get event 'changeKey) (eq t (teams4e--get event 'isOrganizer))
+         (not (or (teams4e--get event 'isCancelled) (teams4e--get event 'isAllDay)))
+         (member (teams4e--get event 'type) '("singleInstance" "occurrence" "exception"))
+         (not (equal id (teams4e--get event 'seriesMasterId))))))
+
+(defun teams4e-calendar--personal-p (event)
+  (and (teams4e-calendar--editable-p event)
+       (assq 'attendees event) (not (teams4e--get event 'attendees))))
+
+(defun teams4e-calendar-delete-appointment ()
+  "Delete one appointment after confirmation. Never cancel a meeting here."
+  (interactive)
+  (teams4e--require-online)
+  (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
+               (id (teams4e--get event 'id)))
+    (unless (teams4e-calendar--personal-p event)
+      (user-error "Select a personal appointment with no guests"))
+    (when (yes-or-no-p
+           (format "Delete only this appointment: %s (%s)? "
+                   (teams4e-calendar--line (teams4e--get event 'subject))
+                   (format-time-string "%a %d %b %Y %H:%M" (teams4e-calendar--time event 'start))))
+      (unless (equal (list owner event) (teams4e-calendar--context))
+        (user-error "Calendar changed; check the appointment again"))
+      (teams4e-calendar--write
+       owner id
+       (list "teams" "calendar" "event" "delete" "--eventId" id
+             "--changeKey" (teams4e--get event 'changeKey))
+       (lambda (payload)
+         (if (and (equal (teams4e--get payload 'eventId) id)
+                  (equal (teams4e--get payload 'status) "deleted"))
+             (progn
+               (when (buffer-live-p owner)
+                 (with-current-buffer owner
+                   (setq teams4e-calendar--events
+                         (seq-remove (lambda (item) (equal (teams4e--get item 'id) id))
+                                     teams4e-calendar--events))
+                   (teams4e-calendar--render))
+                 (teams4e-calendar--refresh-reader owner))
+               (message "Appointment removed"))
+           (message "Removal not confirmed; refresh the calendar")))))))
 
 (defvar teams4e-calendar--cancelling (make-hash-table :test #'equal)
   "Event IDs awaiting a cancellation response, shared by agenda and reader.")
@@ -1590,7 +1925,8 @@ Follow opens Outlook for manual completion and never sends an RSVP."
           (user-error "Calendar changed; check the meeting again"))
         (puthash id t teams4e-calendar--cancelling)
         (condition-case err
-            (teams4e--run-json
+            (teams4e-calendar--write
+             owner id
              (list "teams" "calendar" "event" "cancel" "--eventId" id "--comment" comment)
              (lambda (payload)
                (remhash id teams4e-calendar--cancelling)
@@ -1687,7 +2023,8 @@ Follow opens Outlook for manual completion and never sends an RSVP."
            (comment (unless reschedule
                       (read-string "Proposal note to organizer: "
                                    teams4e-meeting-proposal-default-comment))))
-      (teams4e--run-json
+      (teams4e-calendar--write
+       owner (teams4e--get event 'id)
        (append (if reschedule '("teams" "calendar" "event" "reschedule")
                  '("teams" "meeting" "propose" "send"))
                (list "--eventId" (teams4e--get event 'id)
@@ -1797,6 +2134,8 @@ Follow opens Outlook for manual completion and never sends an RSVP."
 
 ;; Extend already-loaded maps during a Lisp-only update, preserving custom keys.
 (dolist (binding '(("+" . teams4e-calendar-create)
+                   ("e" . teams4e-calendar-edit)
+                   ("D" . teams4e-calendar-toggle-layout)
                    ("P" . teams4e-calendar-planner)
                    ("i" . teams4e-calendar-invitations)
                    ("X" . teams4e-calendar-clashes)
@@ -1843,7 +2182,8 @@ Read the public mode map so user customizations remain authoritative."
     (dolist (state '(normal motion))
       (dolist (key '("j" "k" "M-j" "M-k" "J" "K" "S" "h" "l" "H" "L"
                      "t" "N" "f" "F" "!" "s" "}" "{" "B" "W" "?" "+" "TAB" "<tab>" "RET"
-                     "a" "r" "A" "C" "T" "v" "o" "O" "P" "i" "X"))
+                     "a" "r" "A" "C" "T" "v" "o" "O" "P" "i" "X" "D"
+                     "[" "]" "d" "w" "m" "g" "/" "c" "x" "." "G" "q" "e"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-mode-map (kbd key)))))))
 
@@ -1858,19 +2198,23 @@ Read the public mode map so user customizations remain authoritative."
               teams4e-calendar--view teams4e-calendar-default-view
               teams4e-calendar--id teams4e-calendar-id
               teams4e-calendar--show-declined teams4e-calendar-show-declined)
-  (add-hook 'kill-buffer-hook #'teams4e-calendar--cancel nil t))
+  (add-hook 'kill-buffer-hook #'teams4e-calendar--stop nil t)
+  (add-hook 'change-major-mode-hook #'teams4e-calendar--stop nil t))
 
 (define-derived-mode teams4e-calendar-event-mode special-mode "Teams-Event"
   "Read a calendar event and act on it."
   (setq-local word-wrap t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
-      (dolist (key '("f" "?" "a" "r" "A" "C" "T" "v" "o" "O"))
+      (dolist (key '("f" "?" "a" "r" "A" "C" "T" "v" "o" "O" "e" "q" "p"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-event-mode-map (kbd key)))))))
 
 ;; Extend a reader map already loaded before this command was available.
+(define-key teams4e-calendar-event-mode-map (kbd "p") #'teams4e-calendar-toggle-guests)
 (dolist (map (list teams4e-calendar-mode-map teams4e-calendar-event-mode-map))
+  (unless (lookup-key map (kbd "e"))
+    (define-key map (kbd "e") #'teams4e-calendar-edit))
   (unless (lookup-key map (kbd "O"))
     (define-key map (kbd "O") #'teams4e-calendar-open-outlook-web))
   (when (memq (lookup-key map (kbd "a")) '(nil teams4e-calendar-respond))
@@ -1895,13 +2239,18 @@ The first invocation opens seven days from today by default, without chats."
   (let ((existing (get-buffer teams4e-calendar--buffer-name))
         (buffer (get-buffer-create teams4e-calendar--buffer-name)))
     (with-current-buffer buffer
-      (unless (derived-mode-p 'teams4e-calendar-mode) (teams4e-calendar-mode))
+      (unless (derived-mode-p 'teams4e-calendar-mode)
+        (teams4e-calendar-mode)
+        (setq teams4e-calendar--compact-p (eq teams4e-calendar-start-layout 'compact)))
       (teams4e-calendar--install-navigation)
       (hl-line-mode 1)
-      (when existing (teams4e-calendar--render)))
+      (unless (timerp teams4e-calendar--timer)
+        (setq teams4e-calendar--timer
+              (run-at-time 60 60 #'teams4e-calendar--tick buffer))))
     (pop-to-buffer buffer)
-    (when (or refresh (not existing))
-      (teams4e-calendar-refresh))))
+    (cond ((or refresh (not existing)) (teams4e-calendar-refresh))
+          ((teams4e-calendar--due-p) (teams4e-calendar-refresh t))
+          ((not teams4e-calendar--loading) (teams4e-calendar--render)))))
 
 (provide 'teams4e-calendar)
 ;;; teams4e-calendar.el ends here

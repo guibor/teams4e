@@ -17,6 +17,7 @@
 (defvar-local teams4e-calendar-plan--view nil)
 (defvar-local teams4e-calendar-plan--range nil)
 (defvar-local teams4e-calendar-plan--resume nil)
+(defvar-local teams4e-calendar-plan--all-hours nil)
 
 (defface teams4e-calendar-plan-free
   '((((class color) (min-colors 88) (background dark))
@@ -25,6 +26,16 @@
      :foreground "#236440" :background "#e1f3e8")
     (t :inherit success))
   "Unoccupied half hours in the working day." :group 'teams4e-calendar)
+
+(defface teams4e-calendar-plan-busy
+  '((((class color) (background dark)) :background "#233952")
+    (((class color) (background light)) :background "#dfecf8"))
+  "Occupied cells, behind availability-specific text." :group 'teams4e-calendar)
+
+(defface teams4e-calendar-plan-clash
+  '((((class color) (background dark)) :background "#563226")
+    (((class color) (background light)) :background "#ffe1cd"))
+  "Simultaneous appointments in the time grid." :group 'teams4e-calendar)
 
 (defun teams4e-calendar-plan--owner ()
   "Return the live agenda for this view."
@@ -92,13 +103,15 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                (title (cond ((not time) "DST")
                             (clash (format "!%d clash" (length ids)))
                             ((cdr ids) (format "%d events" (length ids)))
-                            ((and event (not (cdr prior)) (eq event (nth 2 (car prior)))) "|")
+                            ((and event (not (cdr prior)) (eq event (nth 2 (car prior))))
+                             (concat "| " (format-time-string "%H:%M" (cadar active))))
                             (event (teams4e-calendar-plan--title event))
                             ((and free-end (consp previous) (equal free-end (cadr previous))) ".")
-                            (free-end (concat (teams4e-calendar-ui--duration (- free-end time)) " free"))
-                            (t "-")))
-               (face (cond (clash 'teams4e-calendar-conflict)
-                           (event (cadr (teams4e-calendar--availability event)))
+                            (free-end (concat (teams4e-calendar--duration-label (- free-end time)) " free"))
+                            (t "")))
+               (face (cond (clash '(teams4e-calendar-conflict teams4e-calendar-plan-clash))
+                           (event (list (cadr (teams4e-calendar--availability event))
+                                        'teams4e-calendar-plan-busy))
                            (free-end 'teams4e-calendar-plan-free) (t 'shadow)))
                (info (cond
                       (active (mapconcat
@@ -108,7 +121,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                                active "  |  "))
                       (free-end (concat (teams4e-calendar-plan--times time free-end)
                                         (format "  Free for %d min" (/ (- free-end time) 60))))
-                      (time "Nonworking day")
+                      (time "Outside working hours")
                       (t "Clock change: check the agenda"))))
     (insert (propertize
              (truncate-string-to-width title width 0 ?\s "..")
@@ -118,16 +131,31 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                                 info)
              'teams4e-calendar-item (list 'grid day index)
              'teams4e-calendar-day-time day 'teams4e-calendar-plan-ids ids
+             'teams4e-calendar-row-start time
              'teams4e-calendar-event (and (not (cdr ids)) (car ids))
              'teams4e-calendar-plan-slot (when free-end (list 'slot day time free-end)))
             " ")))
 
+(defun teams4e-calendar-plan--hours (owner days)
+  "Include timed meetings beyond business hours, without offering off-hours gaps."
+  (if teams4e-calendar-plan--all-hours '(0 . 24)
+    (with-current-buffer owner
+      (let ((first (car teams4e-calendar-work-hours))
+            (last (cdr teams4e-calendar-work-hours)))
+        (dolist (day days)
+          (let ((end (teams4e-calendar--midnight day 1)))
+            (pcase-dolist (`(,a ,b ,event) (teams4e-calendar--busy-intervals day end))
+              (unless (teams4e--get event 'isAllDay)
+                (setq first (min first (nth 2 (decode-time a)))
+                      last (max last (1+ (nth 2 (decode-time (- b 0.001))))))))))
+        (cons first last)))))
+
 (defun teams4e-calendar-plan--grid (days anchor)
   "Display as many of DAYS as fit, keeping ANCHOR's date visible."
   (let* ((owner teams4e-calendar--owner)
-         (hours (buffer-local-value 'teams4e-calendar-work-hours owner))
+         (hours (teams4e-calendar-plan--hours owner days))
          (room (- (window-body-width) 7))
-         (count (max 1 (min 7 (length days) (/ room 10))))
+         (count (max 1 (min 7 (length days) (/ room 14))))
          (width (max 6 (min 24 (1- (/ room count)))))
          (offset (or (seq-position days (nth 1 anchor) #'equal) 0))
          (page (seq-take (nthcdr (min (- (length days) count) (* count (/ offset count))) days)
@@ -137,9 +165,10 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
       (user-error "Check teams4e-calendar-work-hours"))
     (insert "       ")
     (dolist (day page)
-      (insert (propertize (format (format "%%-%ds " width) (format-time-string "%a %d" day))
+      (insert (propertize (format (format "%%-%ds " width) (format-time-string "%a %d %b" day))
                           'face (if (equal (format-time-string "%F" day) (format-time-string "%F"))
-                                    'font-lock-keyword-face 'bold))))
+                                    '(:inherit teams4e-calendar-busy :weight bold :underline t)
+                                  'bold))))
     (insert "\n")
     (cl-loop for i from (* 2 (car hours)) below (* 2 (cdr hours)) do
              (insert (propertize (format "%02d:%02d  " (/ i 2) (* 30 (% i 2)))
@@ -148,7 +177,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                         (teams4e-calendar-plan--cell day i cells width))
                       page columns)
              (insert "\n"))
-    (insert (propertize "\n  ! overlap    | continuation    - off day    + meeting    B focus    ? actions\n"
+    (insert (propertize "\n  ! overlap   | until   + meeting   B focus   z 24h   [ ] range\n"
                         'face 'shadow))))
 
 (defun teams4e-calendar-plan--row (event day key &optional detail)
@@ -238,6 +267,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
 (defun teams4e-calendar-plan--render (&optional target id)
   "Derive this view again, preferring TARGET or the selected event ID."
   (let* ((inhibit-read-only t)
+         (teams4e-calendar--parsed-times (make-hash-table :test #'eq))
          (owner (teams4e-calendar-plan--owner))
          (grid (eq teams4e-calendar-plan--view 'grid))
          (key (or target (teams4e-calendar-plan--item) teams4e-calendar-plan--resume))
@@ -245,7 +275,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
          (days (with-current-buffer owner (teams4e-calendar-plan--days)))
          (complete (with-current-buffer owner (teams4e-calendar-ui--complete-p))))
     (when (and grid (eq (car-safe key) 'grid))
-      (let ((hours (buffer-local-value 'teams4e-calendar-work-hours owner)))
+      (let ((hours (teams4e-calendar-plan--hours owner days)))
         (setq key (list 'grid (nth 1 key)
                         (max (* 2 (car hours)) (min (1- (* 2 (cdr hours))) (nth 2 key)))))))
     (setq teams4e-calendar-plan--range (with-current-buffer owner (teams4e-calendar--key))
@@ -272,7 +302,14 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                    (and id (text-property-any (point-min) (point-max) 'teams4e-calendar-event id))
                    (text-property-not-all (point) (point-max) 'teams4e-calendar-item nil)
                    (previous-single-property-change (point-max) 'teams4e-calendar-item)
-                   (point-min)))))
+                   (point-min)))
+    (when grid (teams4e-calendar-plan--describe-cell))))
+
+(defun teams4e-calendar-plan--describe-cell ()
+  "Keep exact times and full titles readable even in narrow planning windows."
+  (when (eq teams4e-calendar-plan--view 'grid)
+    (let ((info (get-text-property (point) 'help-echo)))
+      (when info (message "%s" (replace-regexp-in-string "  |  " "\n" info t t))))))
 
 (defun teams4e-calendar-plan--sync ()
   "Recompute a visible projection after its owner refreshes or applies an action."
@@ -363,6 +400,42 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   (interactive)
   (with-current-buffer (teams4e-calendar-plan--owner) (teams4e-calendar-refresh)))
 
+(defun teams4e-calendar-plan-toggle-hours ()
+  "Switch between a full 24-hour grid and business hours plus timed meetings."
+  (interactive)
+  (setq teams4e-calendar-plan--all-hours (not teams4e-calendar-plan--all-hours))
+  (teams4e-calendar-plan--render))
+
+(defun teams4e-calendar-plan--navigate (command)
+  "Run agenda navigation COMMAND without leaving the current planning view."
+  (let ((owner (teams4e-calendar-plan--owner))
+        (index (nth 2 (teams4e-calendar-plan--item)))
+        (grid (eq teams4e-calendar-plan--view 'grid)))
+    (with-current-buffer owner (call-interactively command))
+    (let ((date (buffer-local-value 'teams4e-calendar--date owner)))
+      (teams4e-calendar-plan--render
+       (when grid
+         (if (and index (not (eq command #'teams4e-calendar-today)))
+             (list 'grid (teams4e-calendar--midnight date) index)
+           (teams4e-calendar-plan--grid-key date)))))))
+
+(defun teams4e-calendar-plan-today ()
+  (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-today))
+(defun teams4e-calendar-plan-date ()
+  (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-goto-date))
+(defun teams4e-calendar-plan-later ()
+  (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-next-period))
+(defun teams4e-calendar-plan-earlier ()
+  (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-previous-period))
+
+(defun teams4e-calendar-plan-find-free ()
+  "Pick an exact opening, including one between half hours, in the agenda."
+  (interactive)
+  (let ((owner (teams4e-calendar-plan--owner)))
+    (with-current-buffer owner (call-interactively #'teams4e-calendar-find-free-slot))
+    (teams4e-calendar-plan-quit)
+    (teams4e-calendar--center)))
+
 (defun teams4e-calendar-plan-draft (&optional minutes)
   "Draft a meeting at this free cell, or MINUTES of focus time."
   (interactive)
@@ -418,8 +491,12 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                        ("j" . teams4e-calendar-plan-next) ("M-j" . teams4e-calendar-plan-next)
                        ("k" . teams4e-calendar-plan-previous) ("M-k" . teams4e-calendar-plan-previous)
                        ("h" . teams4e-calendar-plan-left) ("l" . teams4e-calendar-plan-right)
+                       ("t" . teams4e-calendar-plan-today) ("." . teams4e-calendar-plan-date)
+                       ("[" . teams4e-calendar-plan-earlier) ("]" . teams4e-calendar-plan-later)
+                       ("F" . teams4e-calendar-plan-find-free) ("z" . teams4e-calendar-plan-toggle-hours)
                        ("RET" . teams4e-calendar-plan-activate)
                        ("+" . teams4e-calendar-plan-draft) ("B" . teams4e-calendar-plan-focus)
+                       ("e" . teams4e-calendar-edit)
                        ("?" . teams4e-calendar-actions)
                        ("a" . teams4e-calendar-event-actions) ("r" . teams4e-calendar-availability)
                        ("T" . teams4e-calendar-open-chat) ("v" . teams4e-calendar-join)
@@ -443,10 +520,11 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                                "P Grid    i Invitations    X Conflicts    a Actions    q Agenda"))))
   (buffer-disable-undo)
   (hl-line-mode 1)
+  (add-hook 'post-command-hook #'teams4e-calendar-plan--describe-cell nil t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
       (dolist (key '("q" "P" "i" "X" "g" "j" "M-j" "k" "M-k" "h" "l" "RET"
-                     "+" "B" "?" "a" "r" "T" "v" "C" "f" "o" "O"))
+                     "[" "]" "t" "." "F" "z" "e" "+" "B" "?" "a" "r" "T" "v" "C" "f" "o" "O"))
         (evil-local-set-key state (kbd key) (lookup-key teams4e-calendar-plan-mode-map (kbd key)))))))
 
 (with-eval-after-load 'evil

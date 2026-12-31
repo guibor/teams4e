@@ -74,6 +74,79 @@ class CalendarCancelTests(unittest.TestCase):
                 reloaded.execute(args)
 
 
+class CalendarEditTests(unittest.TestCase):
+    event = {"id": "item/1", "isOrganizer": True, "type": "occurrence",
+             "seriesMasterId": "parent", "changeKey": "v1", "@odata.etag": 'W/"v1"',
+             "attendees": [], "body": {"content": "Original Teams information"}}
+
+    def test_edit_is_conditional_and_only_changes_reviewed_fields(self):
+        with mock.patch.object(backend, "mock_enabled", return_value=False), \
+             mock.patch.object(backend, "ensure_graph_token", return_value="token"), \
+             mock.patch.object(backend, "graph_json", side_effect=[self.event, self.event]) as api:
+            backend.execute(["teams", "calendar", "event", "edit", "--eventId", "item/1",
+                             "--changeKey", "v1", "--draft", '{"subject":"Design review"}'])
+        api.assert_called_with("/me/events/item%2F1", "token", method="PATCH",
+                               payload={"subject": "Design review"}, retry=False,
+                               request_headers={"Prefer": 'outlook.timezone="UTC"', "If-Match": 'W/"v1"'})
+
+    def test_stale_unowned_series_and_unsupported_changes_never_write(self):
+        for fields, changes in [
+                ({"type": "seriesMaster"}, {"subject": "Title"}),
+                ({"changeKey": "v2"}, {"subject": "Title"}),
+                ({"isOrganizer": False}, {"showAs": "busy"}),
+                ({"isCancelled": True}, {"showAs": "free"}),
+                ({"id": "different"}, {"showAs": "free"}),
+                ({"locations": [{}, {}]}, {"location": "New room"}),
+                ({}, {"body": ""}), ({}, {"required": []}), ({}, {"start": draft()["start"]}),
+                ({}, {"optional": ["bad"], "required": []}), ({}, {})]:
+            with self.subTest(fields=fields, changes=changes), \
+                 mock.patch.object(backend, "get_calendar_event", return_value={**self.event, **fields}), \
+                 mock.patch.object(backend, "graph_json") as api:
+                with self.assertRaises(backend.BackendError):
+                    backend.edit_calendar_event("item/1", "v1", changes, "token")
+                api.assert_not_called()
+
+    def test_guest_edits_retain_rooms_and_skip_original_body(self):
+        room = {"type": "resource", "emailAddress": {"address": "blue@example.test"}}
+        event = {**self.event, "attendees": [room]}
+        with mock.patch.object(backend, "get_calendar_event", return_value=event), \
+             mock.patch.object(backend, "graph_json", return_value=event) as api:
+            backend.edit_calendar_event("item/1", "v1", {"required": ["pat@example.test"],
+                                                       "optional": []}, "token")
+            self.assertEqual({"attendees": [{"type": "required",
+                                            "emailAddress": {"address": "pat@example.test"}}, room]},
+                             api.call_args.kwargs["payload"])
+
+    def test_delete_cannot_notify_guests_even_if_the_row_was_personal(self):
+        for guests in (None, [{}]):
+            with mock.patch.object(backend, "get_calendar_event",
+                                   return_value={**self.event, "attendees": guests}), \
+                 mock.patch.object(backend, "graph_json") as api:
+                with self.assertRaises(backend.BackendError):
+                    backend.edit_calendar_event("item/1", "v1", None, "token", delete=True)
+                api.assert_not_called()
+        with mock.patch.object(backend, "get_calendar_event", return_value=self.event), \
+             mock.patch.object(backend, "graph_json", return_value={}) as api:
+            result = backend.edit_calendar_event("item/1", "v1", None, "token", delete=True)
+            self.assertEqual("deleted", result["status"])
+            self.assertEqual("DELETE", api.call_args.kwargs["method"])
+            self.assertFalse(api.call_args.kwargs["retry"])
+
+    def test_mock_edit_and_delete_persist_across_sessions(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.dict("os.environ", {"TEAMS4E_MOCK_STATE": str(Path(directory) / "mock.json")}):
+            args = ["teams", "calendar", "event", "edit", "--eventId", "mock-calendar-0",
+                    "--changeKey", "initial", "--draft", '{"subject":"Write","showAs":"oof"}']
+            updated = MockTenant().execute(args)["event"]
+            self.assertEqual("Write", MockTenant()._meeting_event("mock-calendar-0")["subject"])
+            with self.assertRaises(ValueError):
+                MockTenant().execute(args)
+            MockTenant().execute(["teams", "calendar", "event", "delete", "--eventId",
+                                  "mock-calendar-0", "--changeKey", updated["changeKey"]])
+            with self.assertRaises(ValueError):
+                MockTenant()._meeting_event("mock-calendar-0")
+
+
 class CalendarCreateTests(unittest.TestCase):
     def availability_args(self):
         return ["teams", "calendar", "availability",

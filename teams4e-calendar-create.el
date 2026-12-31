@@ -27,6 +27,9 @@
 
 (defvar-local teams4e-calendar-compose--pending nil)
 (defvar-local teams4e-calendar-compose--submitted-payload nil)
+(defvar-local teams4e-calendar-compose--original nil
+  "Original form values for a single-occurrence edit. Nil for a new meeting.")
+(defvar-local teams4e-calendar-compose--version nil)
 
 (defvar-local teams4e-calendar-compose--fields nil)
 (defvar-local teams4e-calendar-compose--review nil)
@@ -241,6 +244,17 @@ With a prefix, add OPTIONAL attendees.  No chat or event is created."
           (lambda (slot) (teams4e-calendar-compose--pick-slot draft fields slot)))
     (teams4e-availability--request)))
 
+(defun teams4e-calendar-compose--changes (source)
+  "Return reviewed changes only, keeping both ends of time and guest pairs."
+  (let (changed)
+    (dolist (group '((subject) (start end) (required optional) (location) (showAs)))
+      (when (seq-some (lambda (key)
+                        (not (equal (alist-get key source)
+                                    (alist-get key teams4e-calendar-compose--original))))
+                      group)
+        (dolist (key group) (push (assq key source) changed))))
+    (or (nreverse changed) (user-error "No changes to review"))))
+
 (defun teams4e-calendar-compose--submit ()
   "Create this event and send invitations using the explicit draft contents.
 Retries keep the transaction ID and original payload.  Check Outlook before
@@ -256,12 +270,28 @@ replacing a submitted draft after an ambiguous failure."
          (previous (teams4e-calendar-compose--get "SUBMITTED_HASH"))
          (buffer (current-buffer))
          (owner teams4e-calendar--owner)
+         (edit-id teams4e-calendar--event-id)
+         (version teams4e-calendar-compose--version)
          (calendar (teams4e-calendar-compose--get "CALENDAR_ID"))
          payload)
     (when (equal calendar "") (setq calendar nil))
+    (when edit-id
+      (when previous (user-error "Already attempted. Refresh and reopen the event before retrying"))
+      (unless (and (buffer-live-p owner)
+                   (with-current-buffer owner
+                     (and (not teams4e-calendar--loading)
+                          (equal calendar teams4e-calendar--id)
+                          (equal teams4e-calendar--loaded-key (teams4e-calendar--key))
+                          (seq-some (lambda (event)
+                                      (and (equal edit-id (teams4e--get event 'id))
+                                           (teams4e-calendar--editable-p event)
+                                           (equal version (teams4e--get event 'changeKey))))
+                                    teams4e-calendar--events))))
+        (user-error "The calendar or event changed; reopen this occurrence to review")))
     (unless (or (null previous) (equal previous hash))
       (user-error "Submitted draft changed: check Outlook before starting a replacement draft"))
     (setq payload (or teams4e-calendar-compose--submitted-payload
+                      (when edit-id (json-encode (teams4e-calendar-compose--changes source)))
                       (progn
                         (setf (alist-get 'body source) (teams4e-compose--org-html (alist-get 'body source)))
                         (json-encode source))))
@@ -274,15 +304,20 @@ replacing a submitted draft after an ambiguous failure."
                (with-current-buffer buffer
                  (setq teams4e-calendar-compose--pending nil)
                  (teams4e-calendar-compose--render)))
-             (message "Calendar creation failed: %s" (or detail "unknown error")))))
+             (message "Calendar change not confirmed: %s" (or detail "unknown error")))))
       (condition-case error-data
-          (teams4e--run-json
-           (append (list "teams" "calendar" "event" "create" "--draft" payload)
-                   (when calendar (list "--calendarId" calendar)))
+          (teams4e-calendar--write
+           owner (or edit-id (alist-get 'transactionId source))
+           (if edit-id
+               (list "teams" "calendar" "event" "edit" "--eventId" edit-id
+                     "--changeKey" version "--draft" payload)
+             (append (list "teams" "calendar" "event" "create" "--draft" payload)
+                     (when calendar (list "--calendarId" calendar))))
            (lambda (result)
              (let* ((event (teams4e--get result 'event)) (id (teams4e--get event 'id)))
-               (if (not (and (stringp id) (not (string-empty-p id))))
-                   (funcall failure nil "No event ID returned; check Outlook before retrying")
+               (if (not (and (stringp id) (not (string-empty-p id))
+                             (or (not edit-id) (equal edit-id id))))
+                   (funcall failure nil "Unexpected event ID; refresh before retrying")
                  (when (buffer-live-p buffer)
                    (with-current-buffer buffer
                      (let ((inhibit-read-only t)) (teams4e-calendar-compose--put "CREATED_ID" id))
@@ -295,12 +330,19 @@ replacing a submitted draft after an ambiguous failure."
                        (let ((range (teams4e-calendar--range))
                              (start (teams4e-calendar--time event 'start))
                              (end (teams4e-calendar--time event 'end)))
-                         (when (and start end (time-less-p start (cadr range)) (time-less-p (car range) end))
+                         (cond
+                          ((and start end (time-less-p start (cadr range)) (time-less-p (car range) end))
                            (if (seq-some (lambda (old) (equal id (teams4e--get old 'id))) teams4e-calendar--events)
                                (teams4e-calendar--replace-event event)
-                             (push event teams4e-calendar--events))
-                           (teams4e-calendar--render))))))
-                 (message "Meeting created: %s" (teams4e--get event 'subject)))))
+                             (push event teams4e-calendar--events)))
+                          (edit-id
+                           (setq teams4e-calendar--events
+                                 (seq-remove (lambda (old) (equal id (teams4e--get old 'id)))
+                                             teams4e-calendar--events))))
+                         (teams4e-calendar--render)
+                         (teams4e-calendar--refresh-reader owner)))))
+                 (message "Event %s: %s" (if edit-id "updated" "created")
+                          (teams4e--get event 'subject)))))
            failure)
         (error (funcall failure nil (error-message-string error-data)))))))
 
@@ -324,6 +366,8 @@ replacing a submitted draft after an ambiguous failure."
 (defun teams4e-calendar-compose-body ()
   "Edit only the Org agenda.  Finishing this edit never submits an invitation."
   (interactive)
+  (when teams4e-calendar-compose--original
+    (user-error "The original invitation body and Teams link are preserved"))
   (teams4e-calendar-compose--editable)
   (if (buffer-live-p teams4e-calendar-compose--editor)
       (pop-to-buffer teams4e-calendar-compose--editor)
@@ -351,8 +395,12 @@ replacing a submitted draft after an ambiguous failure."
   (when (or teams4e-calendar-compose--pending (teams4e-calendar-compose--get "CREATED_ID"))
     (user-error "Already submitted"))
   (let ((source (teams4e-calendar-compose--payload t)))
+    (when teams4e-calendar-compose--original
+      (teams4e-calendar-compose--changes source))
     (teams4e-compose--check-org-source (alist-get 'body source))
-    (unless (time-less-p (current-time) (teams4e-calendar-compose--time "START_AT"))
+    (unless (or (and teams4e-calendar-compose--original
+                     (equal (alist-get 'start source) (alist-get 'start teams4e-calendar-compose--original)))
+                (time-less-p (current-time) (teams4e-calendar-compose--time "START_AT")))
       (user-error "Choose a future start time (w)"))
     (if (equal teams4e-calendar-compose--review source)
         (teams4e-calendar-compose--submit)
@@ -383,6 +431,8 @@ replacing a submitted draft after an ambiguous failure."
 (defun teams4e-calendar-compose--edit (field)
   "Run the action corresponding to FIELD."
   (teams4e-calendar-compose--editable)
+  (when (and teams4e-calendar-compose--original (member field '("Teams link" "Agenda")))
+    (user-error "The original invitation body and Teams link are preserved"))
   (pcase field
     ("Title" (teams4e-calendar-compose--field "TITLE" "Title: "))
     ("Required" (call-interactively #'teams4e-calendar-compose-add-attendee))
@@ -414,17 +464,29 @@ replacing a submitted draft after an ambiguous failure."
          (review teams4e-calendar-compose--review)
          (retry (teams4e-calendar-compose--get "SUBMITTED_HASH"))
          (locked (or review retry done))
-         (verb (cond ((not review) (if (> count 0) "Review invitation" "Review appointment"))
+         (editing teams4e-calendar-compose--original)
+         (verb (cond (editing (if review "Save changes" "Review changes"))
+                     ((not review) (if (> count 0) "Review invitation" "Review appointment"))
                      ((> count 0) (format "Send to %d attendee%s" count (if (= 1 count) "" "s")))
                      (t "Save appointment")))
          position)
     (setq header-line-format
-          (cond (done " Calendar   Created")
+          (cond (done (if editing " Calendar   Updated" " Calendar   Created"))
                 (review (concat " Review     C-c C-c  " verb "     q  Back"))
+                (editing " Edit occurrence    TAB  Next    RET  Edit    C-c C-c  Review    q  Leave")
                 (t " New event     TAB  Next     RET  Edit     C-c C-c  Review     q  Leave")))
     (erase-buffer)
     (insert "\n  " (propertize (or (teams4e-calendar-compose--get "CALENDAR_NAME") "Primary calendar")
                              'face 'shadow) "\n\n")
+    (when (and editing review)
+      (insert (propertize "  This occurrence only. Teams may notify affected guests.\n" 'face 'warning))
+      (dolist (pair (teams4e-calendar-compose--changes review))
+        (let ((old (alist-get (car pair) editing)) (new (cdr pair)))
+          (unless (equal old new)
+            (insert (format "  %s: %s -> %s\n" (car pair)
+                            (if (vectorp old) (string-join (append old nil) ", ") old)
+                            (if (vectorp new) (string-join (append new nil) ", ") new))))))
+      (insert "\n"))
     (cl-labels
         ((row (label value &optional placeholder face)
            (let* ((empty (or (null value) (string-empty-p value)))
@@ -457,16 +519,21 @@ replacing a submitted draft after an ambiguous failure."
                                (propertize "Compare calendars" 'face 'link)))))
       (insert "\n")
       (row "Location" (teams4e-calendar-compose--get "LOCATION") (if locked "None" "Add a room or address"))
-      (row "Teams link" (if (equal "yes" (teams4e-calendar-compose--get "TEAMS")) "On" "Off"))
+      (unless editing
+        (row "Teams link" (if (equal "yes" (teams4e-calendar-compose--get "TEAMS")) "On" "Off")))
       (row "Show as" (car (rassoc (teams4e-calendar-compose--get "SHOW_AS")
                                   teams4e-calendar-compose--statuses)))
       (insert "\n")
-      (row "Agenda" (unless locked "Edit in Org")
-           (if (teams4e-calendar-compose--get "BODY") "" "None"))
+      (if editing
+          (insert "  Original invitation text and online meeting link unchanged.\n")
+        (row "Agenda" (unless locked "Edit in Org")
+             (if (teams4e-calendar-compose--get "BODY") "" "None")))
       (when-let ((body (teams4e-calendar-compose--get "BODY")))
         (insert "  " (replace-regexp-in-string "\n" "\n  " body) "\n")))
     (insert "\n  ")
-    (cond (done (insert (propertize "Event created" 'face 'success)))
+    (cond (done (insert (propertize (if editing "Event updated" "Event created") 'face 'success)))
+          ((and editing retry)
+           (insert (propertize "Refresh the calendar and reopen the event before retrying." 'face 'warning)))
           (t
            (when retry
              (insert (propertize "Check Outlook before retrying this invitation.\n  " 'face 'warning)))
@@ -518,9 +585,11 @@ replacing a submitted draft after an ambiguous failure."
          (item (or selected-slot (and owner (get-text-property (point) 'teams4e-calendar-item))))
          (slot (and (eq (car-safe item) 'slot) item))
          (start (or (and owner (get-text-property (point) 'teams4e-calendar-row-start))
-                    (and day (time-add day (* 3600 (car teams4e-calendar-work-hours))))
+                    (and day (let ((parts (decode-time day)))
+                               (encode-time 0 0 (car teams4e-calendar-work-hours)
+                                            (nth 3 parts) (nth 4 parts) (nth 5 parts))))
                     (* 1800 (ceiling (/ (float-time) 1800)))))
-         end buffer)
+         end)
     (when (and day (not slot)
                (equal (format-time-string "%F" day) (format-time-string "%F"))
                (not (time-less-p (current-time) start)))
@@ -533,7 +602,24 @@ replacing a submitted draft after an ambiguous failure."
       (when (>= start (nth 3 slot)) (user-error "This free slot has already ended")))
     (setq end (time-add start (* 60 teams4e-calendar-new-duration)))
     (when slot (setq end (seconds-to-time (min (float-time end) (nth 3 slot)))))
-    (setq buffer (generate-new-buffer "*Calendar Draft*"))
+    (teams4e-calendar-compose--open owner calendar name start end)))
+
+;;;###autoload
+(defun teams4e-calendar-edit ()
+  "Review changes to one appointment or meeting occurrence you organize."
+  (interactive)
+  (pcase-let* ((`(,owner ,event) (teams4e-calendar--context)))
+    (unless (teams4e-calendar--editable-p event)
+      (user-error "Choose a timed event you organize; refresh with the latest backend for version data"))
+    (teams4e-calendar-compose--open
+     owner (buffer-local-value 'teams4e-calendar--id owner)
+     (buffer-local-value 'teams4e-calendar--name owner)
+     (teams4e-calendar--time event 'start) (teams4e-calendar--time event 'end) event)))
+
+(defun teams4e-calendar-compose--open (owner calendar name start end &optional event)
+  "Open a form backed by OWNER.  EVENT edits a versioned occurrence."
+  (unless (and start end) (user-error "Missing start or end time"))
+  (let ((buffer (generate-new-buffer (if event "*Calendar Edit*" "*Calendar Draft*"))))
     (with-current-buffer buffer
       (teams4e-calendar-compose-mode)
       (setq-local teams4e-calendar--owner owner)
@@ -543,6 +629,21 @@ replacing a submitted draft after an ambiguous failure."
                        ("TEAMS" . ,(if teams4e-calendar-new-online-meeting "yes" "no"))
                        ("SHOW_AS" . "busy") ("CALENDAR_ID" . ,(or calendar "")) ("TRANSACTION_ID" . ,(org-id-uuid))))
         (teams4e-calendar-compose--put (car entry) (cdr entry)))
+      (when event
+        (setq teams4e-calendar--event-id (teams4e--get event 'id)
+              teams4e-calendar-compose--version (teams4e--get event 'changeKey))
+        (teams4e-calendar-compose--put "TITLE" (teams4e--get event 'subject))
+        (teams4e-calendar-compose--put "LOCATION" (teams4e--dig event 'location 'displayName))
+        (teams4e-calendar-compose--put "SHOW_AS" (teams4e--get event 'showAs))
+        (dolist (role '("required" "optional"))
+          (teams4e-calendar-compose--put
+           (upcase role)
+           (string-join
+            (cl-loop for guest in (teams4e--get event 'attendees)
+                     for address = (teams4e--dig guest 'emailAddress 'address)
+                     when (and address (equal role (teams4e--get guest 'type))) collect address)
+            ", ")))
+        (setq teams4e-calendar-compose--original (teams4e-calendar-compose--payload t)))
       (teams4e-calendar-compose--render))
     (pop-to-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
                             (window-height . 0.60)))

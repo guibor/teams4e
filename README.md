@@ -607,6 +607,14 @@ This is a useful calendar companion, not a complete replacement for Outlook.
 Teams meeting-chat view. Ordinary appointments, focus blocks, all-day events,
 and recurring occurrences appear even when there is no associated Teams chat.
 
+Start with `t`. The day plan marks **NOW** and **NEXT**, counts unanswered
+invitations, and shows the longest usable opening left in your day. Press
+`RET` on a free row to draft a meeting there, or `B` for personal focus time.
+On an invitation, `RET` opens its details and `p` shows the guest list and
+responses. `a V` calls one guest or the organizer; `v` joins the meeting.
+`D` switches to the detailed agenda. To start there instead, set
+`teams4e-calendar-start-layout` to `'detailed`.
+
 Three [planning views](CALENDAR.md#planning-views) work from the same loaded
 calendar. Press `P` to compare days side by side. On a free half hour, `+`
 starts a meeting draft and `B` drafts focus time. Press `i` to review pending
@@ -629,8 +637,8 @@ even when a text filter hides them from the agenda.
 Each day has a foldable summary: highlighted free intervals and total available
 hours, unanswered invitations first, then conflicts, tentative and accepted
 meetings, and events you organize. Its compact lists omit declined, cancelled,
-and free/following invitations. Actual free slots have a full-width green band
-and `[FREE]` label, separate from non-blocking appointments. Accepted-summary
+and free/following invitations. Actual free slots have a highlighted
+`FREE` label, separate from non-blocking appointments. Accepted-summary
 `[Cx]` markers flag clashes with other accepted meetings only.
 
 `TAB` folds the Summary heading or a conflict group, never the day or timeline.
@@ -639,7 +647,7 @@ time, reschedule your own event, or open Outlook. Summaries and actions use the
 same calendar snapshot; unfolding does not fetch anything.
 
 `j/k` (also `M-j/M-k` or `J/K`) visit summary headings and entries; in the
-timeline they move between events. `h/l` (or `H/L`) move between
+timeline they move between events and, in the day plan, openings. `h/l` (or `H/L`) move between
 days. `t` centers on now; `N` goes to the ongoing/next slot, or tomorrow after
 today\'s last slot. `.` or `G` chooses a date with Org\'s date reader,
 and `d/w/m` select day/week/month. `[/]` move between whole ranges.
@@ -649,6 +657,11 @@ Teams chat (`T`), Org capture (`C`), join (`v`), and Outlook (`o` app, `O` web) 
 on the selected event. All bindings, faces, and working-hour defaults are
 customizable. The time workspace proposes alternatives for invitations and moves
 one timed occurrence for events you organize, without changing the series.
+
+Use `e` to edit a timed event you own. `C-c C-c` shows the changes first;
+press it again to save. `a x` on an appointment without guests offers to
+delete just that appointment. Update the installed backend along with the Lisp
+for [editing, version checks and refreshing](CALENDAR.md#editing-an-event).
 
 In either the agenda or invitation reader, `a a` accepts, `a t` responds
 tentatively, `a d` declines, and `a r` chooses a new time. For a meeting you

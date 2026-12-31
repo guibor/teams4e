@@ -17,6 +17,7 @@ from typing import Any
 
 from teams4e_cache import TeamsCache
 from teams4e_calendar import calendar_attendees, calendar_draft_payload, check_cancellable_meeting
+from teams4e_calendar import calendar_edit_payload, check_calendar_edit
 from teams4e_history import bounded_history, message_time
 
 
@@ -167,6 +168,7 @@ def standalone_calendar_events() -> list[dict[str, Any]]:
     start = today + timedelta(days=day, hours=hour)
     event = {
         "id": f"mock-calendar-{index}", "subject": title,
+        "changeKey": "initial",
         "start": {"dateTime": start.isoformat(), "timeZone": "UTC"},
         "end": {"dateTime": (start + timedelta(hours=length)).isoformat(), "timeZone": "UTC"},
         "isAllDay": all_day, "isOrganizer": True,
@@ -1291,6 +1293,7 @@ class MockTenant:
         if event.get("transactionId") == payload["transactionId"]:
           return {"status": "created", "event": copy.deepcopy(event)}
       event = {**payload, "id": "mock-created-" + str(uuid.uuid4()),
+               "changeKey": "initial",
                "isOrganizer": True, "isAllDay": False, "type": "singleInstance",
                "responseStatus": {"response": "organizer"},
                "organizer": {"emailAddress": {"address": "user@example.test"}}}
@@ -1300,6 +1303,20 @@ class MockTenant:
       events.append(event)
       self._write()
       return {"status": "created", "event": copy.deepcopy(event)}
+    if args[:4] in (["teams", "calendar", "event", "edit"],
+                    ["teams", "calendar", "event", "delete"]):
+      event_id = str(option(args, "--eventId"))
+      event = self._meeting_event(event_id)
+      delete = args[3] == "delete"
+      check_calendar_edit(event, event_id, option(args, "--changeKey"), delete=delete)
+      if delete:
+        self.state["calendarEvents"].remove(event)
+        self._write()
+        return {"status": "deleted", "eventId": event_id}
+      event.update(calendar_edit_payload(event, json.loads(str(option(args, "--draft")))))
+      event["changeKey"] = str(uuid.uuid4())
+      self._write()
+      return {"status": "updated", "event": copy.deepcopy(event)}
     if args[:4] == ["teams", "calendar", "event", "cancel"]:
       event_id = str(option(args, "--eventId"))
       event = self._meeting_event(event_id)
@@ -1318,6 +1335,7 @@ class MockTenant:
         raise ValueError("Invalid reschedule range")
       event["start"] = self._meeting_date_time(first)
       event["end"] = self._meeting_date_time(last)
+      event["changeKey"] = str(uuid.uuid4())
       self._write()
       return {"status": "rescheduled", "event": event}
     if args[:4] == ["teams", "calendar", "event", "get"]:

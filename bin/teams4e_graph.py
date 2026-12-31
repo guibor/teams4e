@@ -28,6 +28,7 @@ from typing import Any
 
 from teams4e_cache import TeamsCache
 from teams4e_calendar import calendar_attendees, calendar_draft_payload, check_cancellable_meeting
+from teams4e_calendar import calendar_edit_payload, check_calendar_edit
 from teams4e_http import GraphReadTransport
 from teams4e_history import bounded_history
 from teams4e_mock import MockTenant, mock_enabled
@@ -54,7 +55,7 @@ GRAPH_READ_TRANSPORT = GraphReadTransport(GRAPH_HOST)
 MEETING_EVENT_SELECT = (
     "id,subject,start,end,isAllDay,isCancelled,showAs,responseStatus,"
     "location,locations,organizer,attendees,onlineMeeting,onlineMeetingUrl,webLink,"
-    "allowNewTimeProposals,isOrganizer,responseRequested,type,seriesMasterId"
+    "allowNewTimeProposals,isOrganizer,responseRequested,type,seriesMasterId,changeKey"
 )
 CALENDAR_LOOKUP_PAST_DAYS = 30
 CALENDAR_LOOKUP_PAST_FALLBACK_DAYS = 21
@@ -1035,6 +1036,25 @@ def cancel_calendar_event(event_id: str, comment: str, access_token: str) -> dic
   graph_json(f"/me/events/{quoted_id(event_id)}/cancel", access_token,
              method="POST", payload={"comment": comment}, retry=False)
   return {"status": "accepted", "eventId": event_id}
+
+
+def edit_calendar_event(event_id, version, changes, access_token, *, delete=False):
+  """Recheck ownership and version; never replay a write on an uncertain result."""
+  event = get_calendar_event(event_id, access_token)
+  try:
+    check_calendar_edit(event, event_id, version, delete=delete)
+    patch = None if delete else calendar_edit_payload(event, changes)
+  except ValueError as error:
+    raise BackendError(str(error)) from error
+  headers = {"Prefer": 'outlook.timezone="UTC"'}
+  if event.get("@odata.etag"):
+    headers["If-Match"] = event["@odata.etag"]
+  updated = graph_json(f"/me/events/{quoted_id(event_id)}", access_token,
+                       method="DELETE" if delete else "PATCH", payload=patch,
+                       request_headers=headers, retry=False)
+  if delete:
+    return {"status": "deleted", "eventId": event_id}
+  return {"status": "updated", "event": updated}
 
 
 def graph_batch_error(status: int, body: Any) -> str:
@@ -3936,6 +3956,15 @@ def execute(
     result = create_calendar_event(
         draft, access_token, calendar_id=option(args, "--calendarId", required=False),
     )
+  elif args[:4] in (["teams", "calendar", "event", "edit"],
+                    ["teams", "calendar", "event", "delete"]):
+    delete = args[3] == "delete"
+    try:
+      changes = None if delete else json.loads(str(option(args, "--draft")))
+    except ValueError as error:
+      raise BackendError("Calendar changes must be valid JSON") from error
+    result = edit_calendar_event(str(option(args, "--eventId")), str(option(args, "--changeKey")),
+                                 changes, access_token, delete=delete)
   elif args[:4] == ["teams", "calendar", "event", "cancel"]:
     result = cancel_calendar_event(
         str(option(args, "--eventId")), str(option(args, "--comment", required=False) or ""),
