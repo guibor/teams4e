@@ -14,6 +14,8 @@ the invitation, where `p` expands guest responses. `TAB` on **Summary** shows
 the action lists without folding the timeline. `D` switches to the detailed
 agenda. The same snapshot drives both layouts.
 
+![Today, the next meeting and remaining openings in the day plan](assets/calendar-day-plan.png)
+
 For example, for a Sunday through Thursday workweek, 08:00 to 18:00 local:
 
 ```elisp
@@ -100,6 +102,20 @@ The form starts at your selection, not the beginning of the gap. Check
 guests' availability with `f` in the form. Nothing is submitted here.
 Off days, clock-change cells and partial gaps are not offered as free.
 Use `F` to choose an exact opening, including one between half hours.
+
+![Week grid showing the current half hour, free time and clashes](assets/calendar-time-grid.png)
+
+**Resolve a clash.** In this example, the [invitation inbox](assets/calendar-invitations.png)
+puts Project check-in first because it overlaps another meeting for 30 minutes.
+Press `X` to see [both meetings](assets/calendar-clashes.png). Prototyping lab
+is already accepted. To keep that commitment, select Project check-in and
+press `r`. Compare nearby times with `c` or check common openings with `f`.
+`RET` stages the proposed time for review. Use `C-c C-k` to go back without
+sending, or `C-c C-c` to proceed with the proposal.
+
+These [graphical Emacs captures](assets/calendar-plan-capture.json) use one
+synthetic calendar in Moe Dark. All seven days are enabled for the example;
+configure `teams4e-calendar-work-days` for your own week.
 
 **Invitations** (`teams4e-calendar-invitations`). The inbox groups upcoming
 blocking invitations into unanswered with overlaps, other unanswered, and
@@ -405,6 +421,11 @@ time still shows the details. Press `M` to switch between counts and a column pe
 person; `C-u M` restores automatic sizing. `j` and `k` reuse the rows on screen.
 In ranked views, `w` cycles from workdays to the same hours every day, then all
 hours. Draft invitations switch between workdays and all hours.
+
+![Closest times for a 45-minute meeting beside the selected day's calendar](assets/availability-proximity-130.png)
+
+Here 09:30 is closest, but only four of seven people are confirmed free.
+At 10:00, the full 45 minutes fit everyone on the loaded schedules.
 
 Shared subjects and locations come from documented
 [getSchedule sharing rules](https://learn.microsoft.com/en-us/graph/outlook-get-free-busy-schedule#event-data-returned).

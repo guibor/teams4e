@@ -61,7 +61,8 @@ and [customization](#customization) below.
 Actual graphical Emacs captures using Moe Dark, Iosevka, and synthetic Teams
 data. Incoming formatting uses Agent Shell's optional Markdown renderer.
 [Reader](assets/thread.png), [Org reply](assets/reply.png),
-[meeting details](assets/meetings.png), and
+[meeting details](assets/meetings.png), [day plan](assets/calendar-day-plan.png),
+[time grid](assets/calendar-time-grid.png), and
 [capture instructions](tools/README.md).
 
 ## Requirements
@@ -624,6 +625,11 @@ invitations, with clashes first, or `X` to see exactly which minutes overlap.
 For example, on a conflicting invitation press `X` to see the other meeting,
 then `r` on the one you want to move. `q` returns to your place in the agenda.
 
+![Time grid with an out-of-office day, overlapping meetings and bookable hours](assets/calendar-time-grid.png)
+
+Compare the [invitation inbox](assets/calendar-invitations.png) with the
+[exact overlaps](assets/calendar-clashes.png) for this same week.
+
 The day-grouped agenda centers on the current or nearest time on first load.
 By default it shows seven days from today, including next week's workdays even
 when opened on Thursday. `t` resets that window to today; `w` starts it on the
@@ -680,6 +686,9 @@ The time picker opens a companion calendar pane: your own day's events first,
 then the participants' shared blocks, with full titles, locations, and highlighted
 overlaps for the selected slot. `j/k` updates it locally; `[/]` changes day.
 `C` toggles the pane (`teams4e-meeting-show-calendar-context` controls its default).
+The [compact picker](assets/availability-proximity-130.png) shows confirmed-free
+counts and conflicts. Toggle individual columns with `M`, or use `C-u M` to fit
+the current window again.
 `b` still shows the full block sheet. Your own default calendar is queried for
 event details once per loaded search range; shared subjects and locations depend
 on Exchange sharing permissions. Private blocks remain masked, and unavailable
@@ -724,17 +733,17 @@ the displayed range. Reopening resumes the existing view. If the data is
 stale, the visible agenda refreshes in the background (five minutes by
 default; customize `teams4e-calendar-refresh-interval`). Press `g` to refresh
 the agenda, or just the current invitation while reading it.
-Refresh preserves the selected item and each window\'s reading position, with a
+Refresh preserves the selected item and each window's reading position, with a
 nearby-item fallback if an event disappears. Native Follow is not supported by
 the documented Graph response API; see the [Follow limitation](CALENDAR.md#follow-current-limitation).
 No event-to-chat conversion or calendar-to-Org synchronization is involved.
 Update the installed backend as well as the Lisp package for this feature.
 Staged runtimes need all Python sibling modules, including `teams4e_calendar.py`.
 
-![Independent calendar agenda in real Emacs with Moe Dark and synthetic events](assets/calendar.png)
+![Day plan in graphical Emacs with Moe Dark and synthetic events](assets/calendar-day-plan.png)
 
 See [Calendar setup, defaults, and boundaries](CALENDAR.md), including the
-[event reader](assets/calendar-detail.png) and
+[detailed agenda](assets/calendar.png), [event reader](assets/calendar-detail.png) and
 [expanded conflict actions](assets/calendar-folds.png).
 
 ## Optional Agent Workflows
