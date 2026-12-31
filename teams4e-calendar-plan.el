@@ -150,11 +150,10 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                       last (max last (1+ (nth 2 (decode-time (- b 0.001))))))))))
         (cons first last)))))
 
-(defun teams4e-calendar-plan--grid (days anchor)
+(defun teams4e-calendar-plan--grid (days anchor hours)
   "Display as many of DAYS as fit, keeping ANCHOR's date visible."
   (let* ((owner teams4e-calendar--owner)
-         (hours (teams4e-calendar-plan--hours owner days))
-         (room (- (window-body-width) 7))
+         (room (- (window-body-width (get-buffer-window (current-buffer) t)) 7))
          (count (max 1 (min 7 (length days) (/ room 14))))
          (width (max 6 (min 24 (1- (/ room count)))))
          (offset (or (seq-position days (nth 1 anchor) #'equal) 0))
@@ -235,7 +234,9 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                 (overlap (gethash (teams4e--get event 'id) totals)))
             (when (and (memq group '(unanswered tentative)) (teams4e--get event 'attendees)
                        (or (not (assq 'responseRequested event)) (teams4e--get event 'responseRequested))
-                       start end (> (float-time end) now))
+                       start end (> (float-time end) now)
+                       (time-less-p start (teams4e-calendar--midnight (car (last days)) 1))
+                       (time-less-p (car days) end))
               (push (list (float-time start) event overlap)
                     (aref groups (cond ((eq group 'tentative) 2) (overlap 0) (t 1)))))))
         (unless (seq-some #'identity groups) (insert "No upcoming invitations to review.\n"))
@@ -273,11 +274,11 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
          (key (or target (teams4e-calendar-plan--item) teams4e-calendar-plan--resume))
          (line (line-number-at-pos))
          (days (with-current-buffer owner (teams4e-calendar-plan--days)))
-         (complete (with-current-buffer owner (teams4e-calendar-ui--complete-p))))
-    (when (and grid (eq (car-safe key) 'grid))
-      (let ((hours (teams4e-calendar-plan--hours owner days)))
-        (setq key (list 'grid (nth 1 key)
-                        (max (* 2 (car hours)) (min (1- (* 2 (cdr hours))) (nth 2 key)))))))
+         (complete (with-current-buffer owner (teams4e-calendar-ui--complete-p)))
+         (hours (and complete grid (teams4e-calendar-plan--hours owner days))))
+    (when (and hours (eq (car-safe key) 'grid))
+      (setq key (list 'grid (nth 1 key)
+                      (max (* 2 (car hours)) (min (1- (* 2 (cdr hours))) (nth 2 key))))))
     (setq teams4e-calendar-plan--range (with-current-buffer owner (teams4e-calendar--key))
           teams4e-calendar-plan--resume (and (not complete) key)
           truncate-lines grid)
@@ -294,7 +295,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
       (insert (propertize (if (buffer-local-value 'teams4e-calendar--loading owner)
                               "Loading calendar...\n" "Incomplete calendar. Refresh with g.\n")
                           'face 'warning)))
-     (grid (teams4e-calendar-plan--grid days key))
+     (grid (teams4e-calendar-plan--grid days key hours))
      (t (teams4e-calendar-plan--decisions days)))
     (goto-char (point-min))
     (unless (or target id) (forward-line (1- line)))
@@ -302,14 +303,17 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                    (and id (text-property-any (point-min) (point-max) 'teams4e-calendar-event id))
                    (text-property-not-all (point) (point-max) 'teams4e-calendar-item nil)
                    (previous-single-property-change (point-max) 'teams4e-calendar-item)
-                   (point-min)))
-    (when grid (teams4e-calendar-plan--describe-cell))))
+                   (point-min)))))
 
 (defun teams4e-calendar-plan--describe-cell ()
   "Keep exact times and full titles readable even in narrow planning windows."
-  (when (eq teams4e-calendar-plan--view 'grid)
-    (let ((info (get-text-property (point) 'help-echo)))
-      (when info (message "%s" (replace-regexp-in-string "  |  " "\n" info t t))))))
+  (when (and (eq teams4e-calendar-plan--view 'grid)
+             (memq this-command '(teams4e-calendar-plan-next teams4e-calendar-plan-previous
+                                  teams4e-calendar-plan-left teams4e-calendar-plan-right)))
+    (let ((info (get-text-property (point) 'help-echo))
+          (message-log-max nil))
+      (when (and info (> (string-width info) (- (window-body-width) 2)))
+        (message "%s" (replace-regexp-in-string "  |  " "\n" info t t))))))
 
 (defun teams4e-calendar-plan--sync ()
   "Recompute a visible projection after its owner refreshes or applies an action."
@@ -461,26 +465,37 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   (interactive)
   (teams4e-calendar-plan-draft (read-number "Focus block (minutes): " teams4e-calendar-focus-duration)))
 
-(defun teams4e-calendar-plan-activate ()
-  "Read a meeting, choose among multiple events or draft in a free slot."
-  (interactive)
+(defun teams4e-calendar-plan--choose-id ()
+  "Resolve a multi-event cell once, rejecting changes during completion."
   (let ((ids (get-text-property (point) 'teams4e-calendar-plan-ids)))
-    (cond
-     ((get-text-property (point) 'teams4e-calendar-plan-slot) (teams4e-calendar-plan-draft))
-     ((cdr ids)
-      (let* ((choices
+    (when (cdr ids)
+      (let* ((cell (teams4e-calendar-plan--item))
+             (day (nth 1 cell))
+             (range (teams4e-calendar-ui--context-key))
+             (choices
               (cl-loop for id in ids for i from 1
                        for event = (let ((teams4e-calendar--event-id id))
                                      (cadr (teams4e-calendar--context)))
-                       collect (cons (format "%d. %s  %s" i
-                                             (teams4e-calendar--time-label
-                                              event (get-text-property (point) 'teams4e-calendar-day-time))
-                                             (teams4e-calendar-plan--title event)) id)))
-             (choice (completing-read "Read invitation: " choices nil t))
-             (teams4e-calendar--event-id (or (cdr (assoc choice choices))
-                                             (user-error "Choose an invitation"))))
-        (teams4e-calendar-open-event)))
-     (t (teams4e-calendar-open-event)))))
+                       for by = (teams4e--dig event 'organizer 'emailAddress 'name)
+                       collect (cons (format "%d. %s  %s%s" i
+                                             (teams4e-calendar--time-label event day)
+                                             (teams4e-calendar-plan--title event)
+                                             (if by (concat "  /  " (teams4e-calendar--line by)) ""))
+                                     id)))
+             (choice (completing-read "Which event? " choices nil t)))
+        (unless (and (equal range (teams4e-calendar-ui--context-key))
+                     (equal cell (teams4e-calendar-plan--item))
+                     (equal ids (get-text-property (point) 'teams4e-calendar-plan-ids)))
+          (user-error "The selected calendar slot changed; choose again"))
+        (or (cdr (assoc choice choices)) (user-error "Choose an invitation"))))))
+
+(defun teams4e-calendar-plan-activate ()
+  "Read a meeting, choose among multiple events or draft in a free slot."
+  (interactive)
+  (if (get-text-property (point) 'teams4e-calendar-plan-slot)
+      (teams4e-calendar-plan-draft)
+    (let ((teams4e-calendar--event-id (teams4e-calendar-plan--choose-id)))
+      (teams4e-calendar-open-event))))
 
 (defvar teams4e-calendar-plan-mode-map
   (let ((map (make-sparse-keymap)))

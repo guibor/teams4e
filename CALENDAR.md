@@ -90,7 +90,8 @@ commitments. `z` toggles all 24 hours. `[` / `]` move by a range, `.` goes to a
 date, and `t` returns to today. The header shows exact times and full titles.
 `|` continues a meeting. `!` marks an actual overlap. Two short, back-to-back
 meetings in one cell count as separate events, not a clash. `RET` opens an
-invitation or lets you choose which one to read.
+invitation or lets you choose which one to read. On a shared cell, `a` and
+`r` ask which meeting you want before opening actions or comparing times.
 
 Only fully free cells on workdays offer drafts. The first such cell shows
 the available duration from that boundary; dots continue the opening. Select
@@ -437,6 +438,11 @@ requires a working token and network.
 Press `+` in the agenda, ideally on a free gap, or run `M-x teams4e-calendar-create`.
 The invitation form opens on the title without fetching anything. Click a
 field, use `j` / `k` or `TAB` / `S-TAB` and `RET`, or use a field's shortcut.
+The Calendar line checks the loaded, unfiltered agenda without a request.
+It lists overlapping times, excludes the occurrence you are editing and
+masks private titles. It cannot check a different calendar, an incomplete
+range or dates outside the loaded range. This is separate from checking
+guests with `f`.
 
 For example, to arrange a 45-minute review, press `t` for the title, `a` for
 required guests and `d` for 45 minutes. Press `f`, then `a` for the best times.

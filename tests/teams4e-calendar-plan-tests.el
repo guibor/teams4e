@@ -230,6 +230,40 @@
       (teams4e-calendar-toggle-layout)
       (should (equal "Demo" (get-text-property (point) 'teams4e-calendar-event))))))
 
+(ert-deftest teams4e-plan-multi-event-actions-ask-once-and-use-the-selected-occurrence ()
+  (teams4e-plan-test
+    (teams4e-calendar-planner)
+    (dotimes (_ 2) (teams4e-calendar-plan-next))
+    (should (rassq 'teams4e-calendar-event-actions (teams4e-calendar-ui--actions)))
+    (let ((count 0) seen (teams4e--availability-buffer-name " *Plan time*"))
+      (unwind-protect
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_ choices &rest _) (cl-incf count) (caadr choices)))
+                    ((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?a)))
+                    ((symbol-function 'teams4e-calendar-respond)
+                     (lambda (response)
+                       (setq seen (list (teams4e--get (cadr (teams4e-calendar--context)) 'id)
+                                        response))))
+                    ((symbol-function 'teams4e--require-online) #'ignore)
+                    ((symbol-function 'teams4e-availability--request) #'ignore))
+            (call-interactively (key-binding (kbd "a")))
+            (should (equal seen '("Design" "accepted")))
+            (should (= count 1))
+            (should-not teams4e-calendar--event-id)
+            (call-interactively (key-binding (kbd "r")))
+            (should (= count 2))
+            (should (equal "Design" teams4e-availability--event-id)))
+        (when-let ((buffer (get-buffer teams4e--availability-buffer-name)))
+          (kill-buffer buffer))))))
+
+(ert-deftest teams4e-plan-multi-event-picker-rejects-changed-cell ()
+  (teams4e-plan-test
+    (teams4e-calendar-planner)
+    (dotimes (_ 2) (teams4e-calendar-plan-next))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_ choices &rest _) (teams4e-calendar-plan-next) (caar choices))))
+      (should-error (teams4e-calendar-event-actions) :type 'user-error))))
+
 (ert-deftest teams4e-plan-grid-includes-late-meetings-not-off-hours-openings ()
   (teams4e-plan-test
     (push (teams4e-plan-test-event "Early" "07:15" "08:15") teams4e-calendar--events)
@@ -305,6 +339,27 @@
               (should-error (teams4e-calendar-compose-send) :type 'user-error))
             (should (equal "Writing" (teams4e--get (car teams4e-calendar--events) 'subject))))
         (when (buffer-live-p draft) (kill-buffer draft))))))
+
+(ert-deftest teams4e-plan-draft-checks-unfiltered-local-overlap-and-ignores-itself ()
+  (teams4e-plan-test
+    (setq teams4e-calendar--filter "not a visible event")
+    (push (teams4e-plan-test-event "Secret" "10:01" "10:20" '(sensitivity . "private"))
+          teams4e-calendar--events)
+    (let ((start (date-to-time "2099-10-04T10:00:00Z"))
+          (end (date-to-time "2099-10-04T10:30:00Z")))
+      (with-temp-buffer
+        (teams4e-calendar-compose-mode)
+        (setq teams4e-calendar--owner agenda teams4e-calendar--event-id "Review")
+        (let ((label (teams4e-calendar-compose--local-check start end)))
+          (should (string-match-p "10:00-10:30 Design" label))
+          (should (string-match-p "10:01-10:20 Private event" label))
+          (should-not (string-match-p "Review\\|Secret" label)))
+        (should (string-match-p "No overlap" (teams4e-calendar-compose--local-check
+                                             (time-add start 5400) (time-add start 9000))))
+        (with-current-buffer agenda (setq teams4e-calendar--error "incomplete"))
+        (should (string-match-p "Not checked" (teams4e-calendar-compose--local-check start end)))
+        (should (string-match-p "10:00 UTC"
+                                (teams4e-calendar-compose--review-value 'start "2099-10-04T10:00:00Z")))))))
 
 (ert-deftest teams4e-plan-stale-edit-and-unconfirmed-delete-never-submit ()
   (teams4e-plan-test

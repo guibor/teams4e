@@ -229,8 +229,7 @@ With a prefix, add OPTIONAL attendees.  No chat or event is created."
                       (teams4e--proposal-slot start end)))
          (config (current-window-configuration))
          (buffer (generate-new-buffer "*Invitation availability*")))
-    (pop-to-buffer-same-window buffer)
-    (when (< (window-body-height) 32) (maximize-window))
+    (teams4e-calendar--display-availability buffer)
     (teams4e-availability-mode)
     (setq teams4e-availability--source-event event
           teams4e-availability--draft-people people
@@ -453,6 +452,45 @@ replacing a submitted draft after an ambiguous failure."
   (when (member field '("Title" "Location" "Teams link" "Show as"))
     (teams4e-calendar-compose--render (if (equal field "Title") "Required" field))))
 
+(defun teams4e-calendar-compose--local-check (start end)
+  "Describe conflicts in the loaded calendar for START to END without fetching.
+Ignore the occurrence being edited, not other occurrences in its series."
+  (let ((id teams4e-calendar--event-id)
+        (calendar (teams4e-calendar-compose--get "CALENDAR_ID")))
+    (when (buffer-live-p teams4e-calendar--owner)
+      (with-current-buffer teams4e-calendar--owner
+        (let ((range (teams4e-calendar--range)))
+          (if (or teams4e-calendar--loading teams4e-calendar--error
+                  (not (equal (or calendar "") (or teams4e-calendar--id "")))
+                  (not (equal (teams4e-calendar--key) teams4e-calendar--loaded-key))
+                  (time-less-p start (car range)) (time-less-p (cadr range) end))
+              (propertize "Not checked in the loaded calendar" 'face 'shadow)
+            (let ((conflicts
+                   (cl-loop for (a b event) in (teams4e-calendar--busy-intervals start end)
+                            unless (and id (equal id (teams4e--get event 'id)))
+                            collect (format "%s-%s %s"
+                                            (format-time-string "%H:%M" a)
+                                            (format-time-string "%H:%M" b)
+                                            (if (member (teams4e--get event 'sensitivity)
+                                                        '("private" "confidential"))
+                                                "Private event"
+                                              (teams4e-calendar--line
+                                               (or (teams4e--get event 'subject) "Busy")))))))
+              (if conflicts
+                  (propertize (concat "Overlap: " (string-join (seq-take conflicts 2) "  /  ")
+                                      (when (> (length conflicts) 2)
+                                        (format "  +%d more" (- (length conflicts) 2))))
+                              'face 'teams4e-calendar-conflict)
+                (propertize "No overlap at last refresh" 'face 'success)))))))))
+
+(defun teams4e-calendar-compose--review-value (field value)
+  "Display VALUE of FIELD in the same timezone as the form."
+  (cond ((memq field '(start end))
+         (format-time-string "%a %d %b %Y %H:%M %Z" (date-to-time value)))
+        ((seq-empty-p value) "None")
+        ((vectorp value) (string-join (append value nil) ", "))
+        (t (teams4e-calendar--line value))))
+
 (defun teams4e-calendar-compose--render (&optional focus)
   "Project the draft into a form or final review.  Keep point on FOCUS."
   (let* ((inhibit-read-only t)
@@ -484,8 +522,8 @@ replacing a submitted draft after an ambiguous failure."
         (let ((old (alist-get (car pair) editing)) (new (cdr pair)))
           (unless (equal old new)
             (insert (format "  %s: %s -> %s\n" (car pair)
-                            (if (vectorp old) (string-join (append old nil) ", ") old)
-                            (if (vectorp new) (string-join (append new nil) ", ") new))))))
+                            (teams4e-calendar-compose--review-value (car pair) old)
+                            (teams4e-calendar-compose--review-value (car pair) new))))))
       (insert "\n"))
     (cl-labels
         ((row (label value &optional placeholder face)
@@ -514,6 +552,8 @@ replacing a submitted draft after an ambiguous failure."
            nil (if (time-less-p (current-time) start) 'bold 'warning))
       (row "Duration" (format "%d min" (teams4e-calendar-compose--duration)))
       (unless done
+        (when-let ((local (teams4e-calendar-compose--local-check start end)))
+          (insert (if locked "  " "      ") (propertize "Calendar     " 'face 'bold) local "\n"))
         (row (if locked "Availability" "Find time") (or teams4e-calendar-compose--availability
                              (if locked "Availability not checked"
                                (propertize "Compare calendars" 'face 'link)))))
@@ -608,7 +648,7 @@ replacing a submitted draft after an ambiguous failure."
 (defun teams4e-calendar-edit ()
   "Review changes to one appointment or meeting occurrence you organize."
   (interactive)
-  (pcase-let* ((`(,owner ,event) (teams4e-calendar--context)))
+  (pcase-let* ((`(,owner ,event) (teams4e-calendar--action-context)))
     (unless (teams4e-calendar--editable-p event)
       (user-error "Choose a timed event you organize; refresh with the latest backend for version data"))
     (teams4e-calendar-compose--open

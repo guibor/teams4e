@@ -24,6 +24,7 @@
 (autoload 'teams4e-calendar-planner "teams4e-calendar-plan" nil t)
 (autoload 'teams4e-calendar-invitations "teams4e-calendar-plan" nil t)
 (autoload 'teams4e-calendar-clashes "teams4e-calendar-plan" nil t)
+(declare-function teams4e-calendar-plan--choose-id "teams4e-calendar-plan" ())
 (autoload 'teams4e-people-call-invite "teams4e-people")
 
 (declare-function evil-set-initial-state "evil-core" (mode state))
@@ -1472,8 +1473,16 @@ Stay put at the boundary."
   (interactive)
   (teams4e-calendar-next-event t))
 
+(defun teams4e-calendar--action-context ()
+  "Resolve an explicit action, disambiguating a multi-meeting cell once."
+  (let ((teams4e-calendar--event-id
+         (or teams4e-calendar--event-id
+             (and (derived-mode-p 'teams4e-calendar-plan-mode)
+                  (teams4e-calendar-plan--choose-id)))))
+    (teams4e-calendar--context)))
+
 (defun teams4e-calendar--context ()
-  "Return (OWNER EVENT) for the current row or detail buffer."
+  "Return (OWNER EVENT) for the current row or detail buffer without prompting."
   (let* ((owner (or teams4e-calendar--owner (current-buffer)))
          (id (or teams4e-calendar--event-id
                  (get-text-property (point) 'teams4e-calendar-event))))
@@ -1679,16 +1688,21 @@ Called with the selected Graph event, or nil when no event is selected."
            (message "Could not select the event in Outlook. Use O for the web invitation")))))
      (event (message "No exact Outlook lookup available. Use O for the web invitation")))))
 
+(defun teams4e-calendar--outlook-target ()
+  "Open the whole calendar only if there is no event at point."
+  (when (or teams4e-calendar--event-id (get-text-property (point) 'teams4e-calendar-event)
+            (get-text-property (point) 'teams4e-calendar-plan-ids))
+    (cadr (teams4e-calendar--action-context))))
+
 (defun teams4e-calendar-open-outlook (&optional event)
   "Open EVENT or the selected invitation in the desktop Outlook app."
   (interactive)
-  (funcall teams4e-calendar-outlook-app-function
-           (or event (ignore-errors (cadr (teams4e-calendar--context))))))
+  (funcall teams4e-calendar-outlook-app-function (or event (teams4e-calendar--outlook-target))))
 
 (defun teams4e-calendar-open-outlook-web (&optional event)
   "Open EVENT or the selected invitation in Outlook on the web."
   (interactive)
-  (let ((event (or event (ignore-errors (cadr (teams4e-calendar--context))))))
+  (let ((event (or event (teams4e-calendar--outlook-target))))
     (teams4e--open-url-in-browser
      (or (teams4e--get event 'webLink) teams4e-calendar-outlook-url))))
 
@@ -1719,7 +1733,7 @@ Convert only Microsoft's documented legacy OWA format to its modern item URL."
   "Open this invitation for Follow in Outlook; the user must choose Follow there.
 No RSVP is sent or inferred.  Background opening is browser-dependent."
   (interactive)
-  (let* ((event (cadr (teams4e-calendar--context)))
+  (let* ((event (cadr (teams4e-calendar--action-context)))
          (url (teams4e-calendar--follow-url event))
          (command
           (if (eq teams4e-calendar-follow-browser-command 'auto)
@@ -1751,7 +1765,7 @@ Short meeting links without a thread ID cannot be resolved locally."
   "Open this invitation's real Teams chat without enumerating recent chats."
   (interactive)
   (teams4e--require-online)
-  (let* ((event (cadr (teams4e-calendar--context)))
+  (let* ((event (cadr (teams4e-calendar--action-context)))
          (id (teams4e-calendar--chat-id event)))
     (unless id
       (user-error "This invitation has no resolvable Teams thread link; use v to join or o for Outlook"))
@@ -1762,12 +1776,12 @@ Short meeting links without a thread ID cannot be resolved locally."
 (defun teams4e-calendar-call-person ()
   "Call a single guest or the organizer instead of joining the meeting."
   (interactive)
-  (teams4e-people-call-invite (cadr (teams4e-calendar--context))))
+  (teams4e-people-call-invite (cadr (teams4e-calendar--action-context))))
 
 (defun teams4e-calendar-join ()
   "Join the selected event, if it has an online meeting URL."
   (interactive)
-  (let* ((event (cadr (teams4e-calendar--context)))
+  (let* ((event (cadr (teams4e-calendar--action-context)))
          (url (or (teams4e--dig event 'onlineMeeting 'joinUrl)
                   (teams4e--get event 'onlineMeetingUrl))))
     (unless url (user-error "This event has no online meeting link"))
@@ -1950,7 +1964,7 @@ Follow opens Outlook for manual completion and never sends an RSVP."
 (defun teams4e-calendar-capture ()
   "Capture an event action and its metadata, not a copy of the calendar."
   (interactive)
-  (let* ((event (cadr (teams4e-calendar--context)))
+  (let* ((event (cadr (teams4e-calendar--action-context)))
          (url (teams4e--get event 'webLink))
          (title (teams4e-calendar--line (teams4e--get event 'subject)))
          (start (teams4e-calendar--time event 'start)))
@@ -1962,11 +1976,18 @@ Follow opens Outlook for manual completion and never sends an RSVP."
              "\n:END:\n")
      teams4e-calendar-capture-key)))
 
+(defun teams4e-calendar--display-availability (buffer)
+  "Use the current pane for BUFFER, expanding only when the layout permits."
+  (pop-to-buffer-same-window buffer)
+  (when (and (< (window-body-height) 32) (window-parent))
+    ;; Dedicated panes and fixed sizes can make expansion impossible.
+    (ignore-errors (maximize-window))))
+
 (defun teams4e-calendar-availability ()
   "Inspect availability; propose a time or reschedule an event you organize."
   (interactive)
   (teams4e--require-online)
-  (pcase-let* ((`(,owner ,event) (teams4e-calendar--context))
+  (pcase-let* ((`(,owner ,event) (teams4e-calendar--action-context))
                (buffer (get-buffer-create teams4e--availability-buffer-name))
                (configuration (current-window-configuration))
                (frame (selected-frame))
@@ -1999,7 +2020,7 @@ Follow opens Outlook for manual completion and never sends an RSVP."
           (evil-local-set-key state (kbd "J") #'teams4e-calendar-join)
           (evil-local-set-key state (kbd "o") #'teams4e-calendar-open-outlook)
           (evil-local-set-key state (kbd "O") #'teams4e-calendar-open-outlook-web))))
-    (pop-to-buffer buffer)
+    (teams4e-calendar--display-availability buffer)
     (teams4e-availability--request)))
 
 (defun teams4e-calendar--propose (slot)

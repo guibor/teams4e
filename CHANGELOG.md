@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Show existing conflicts while drafting or editing. On a shared grid cell,
+  select the event directly with `a` or `r`. Avoid writing grid titles to
+  the message log. Use the current pane for availability, including short frames.
+
 - Start the calendar with a compact day plan. See now, next, time left, the
   longest gap and pending invitations. Use `D` for the detailed view, `RET`
   to book an opening and `p` in the reader for guest responses. The planning
