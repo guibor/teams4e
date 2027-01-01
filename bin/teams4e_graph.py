@@ -2268,12 +2268,16 @@ def respond_to_meeting(
     raise BackendError("Cannot respond to a cancelled meeting")
   if event.get("isOrganizer"):
     raise BackendError("The meeting organizer cannot RSVP as an attendee")
+  # Graph rejects even an empty comment when sendResponse is false.
+  if response == "accepted" and not comment.strip():
+    payload = {"sendResponse": False}
+  else:
+    payload = {"sendResponse": True, "comment": comment}
   graph_json(
       f"/me/events/{quoted_id(event_id)}/{actions[response]}",
       access_token,
       method="POST",
-      payload={"comment": comment,
-               "sendResponse": response != "accepted" or bool(comment.strip())},
+      payload=payload,
   )
   event["responseStatus"] = {
       "response": response,

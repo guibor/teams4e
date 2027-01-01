@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix HTTP 400 when accepting an invitation without notifying the organizer.
+  The Graph backend now omits the comment for empty or whitespace-only notes.
+  Update the installed backend; no Emacs keybinding changes are needed.
+
 - Mark the current half hour in the week grid and show a long meeting's end
   time only on its final cell. Count additional conflicts in a narrow picker
   instead of cutting off the next person's name.

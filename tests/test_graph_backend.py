@@ -1204,10 +1204,30 @@ class GraphBackendTests(unittest.TestCase):
             mock.patch.object(backend, "graph_json", return_value={}) as request,
         ):
           result = backend.respond_to_meeting("event-one", response, comment, "token")
-        self.assertEqual(notify, request.call_args.kwargs["payload"]["sendResponse"])
-        self.assertEqual(comment, request.call_args.kwargs["payload"]["comment"])
+        expected = {"sendResponse": True, "comment": comment} if notify else {"sendResponse": False}
+        self.assertEqual(expected, request.call_args.kwargs["payload"])
         self.assertEqual(response, result["event"]["responseStatus"]["response"])
         request.assert_called_once()
+
+  def test_accept_without_note_omits_comment_on_the_wire(self) -> None:
+    for extra in ([], ["--comment", ""], ["--comment", " \t\n"]):
+      with (
+          self.subTest(args=extra),
+          mock.patch.object(backend, "mock_enabled", return_value=False),
+          mock.patch.object(backend, "ensure_graph_token", return_value="token"),
+          mock.patch.object(backend, "get_calendar_event", return_value={"id": "invite"}),
+          mock.patch.object(backend.urllib.request, "urlopen", return_value=io.BytesIO()) as send,
+      ):
+        result, _ = backend.execute([
+            "teams", "meeting", "respond", "--eventId", "invite",
+            "--response", "accepted", *extra,
+        ])
+        send.assert_called_once()
+        request = send.call_args.args[0]
+        self.assertEqual("POST", request.get_method())
+        self.assertEqual(backend.GRAPH_ROOT + "/me/events/invite/accept", request.full_url)
+        self.assertEqual({"sendResponse": False}, json.loads(request.data))
+        self.assertEqual("accepted", result["event"]["responseStatus"]["response"])
 
   def test_follow_is_not_fabricated_or_sent_to_an_undocumented_endpoint(self) -> None:
     for response in ("follow", "following"):
