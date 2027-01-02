@@ -7,9 +7,33 @@ events, invitations, and each recurring occurrence in the displayed range.
 
 ## Daily Use
 
-Start with `t`. Look for **NOW**, **NEXT**, the number of unanswered invitations
-and the longest opening left today. In the default day plan, `j` and `k` include
-free slots. `RET` on an opening starts a draft there. `RET` on a meeting shows
+The first `M-x teams4e-calendar` opens **Compact**, with today and tomorrow
+side by side. Subsequent calls resume your planner. Use `1` for one full-width
+day, `2` for two days or `3` for three. `t` returns to now. `?` shows available
+actions and your active bindings. See [planning views](#planning-views) for
+the full navigation table.
+
+![Two compact days in Emacs with a conflict and uninterrupted openings](assets/calendar-compact.png)
+
+This [Emacs capture](assets/calendar-compact-capture.json) uses Moe Dark
+and fictional meetings. On Wednesday the 09:00 lab overlaps the 10:30
+check-in, so the check-in's time is underlined when the lab is selected.
+
+- **Answer invitations:** `]` visits the next unanswered invitation. Use `a a`
+  to accept, `a t` for tentative, or `a d` to decline. An empty acceptance
+  note does not notify the organizer. `a f` opens Outlook to finish Follow.
+- **Resolve a clash:** `}` finds the next bracketed group. `j` and `k` select
+  individual invitations. Only the clocks that overlap your selection are
+  underlined. Use `r` to propose another time or reschedule your own meeting.
+- **Protect an opening:** `n` goes to the next green interval. Press `B` to
+  draft a focus block or `+` for a meeting draft. `/` searches by duration.
+
+### Single-column agenda
+
+Press `q` in the planner to return to the underlying agenda. Look for **NOW**,
+**NEXT**, the unanswered count and the longest opening left today. In the
+day plan, `j` and `k` include free slots. `RET` on an opening starts a draft
+there. `RET` on a meeting shows
 the invitation, where `p` expands guest responses. `TAB` on **Summary** shows
 the action lists without folding the timeline. `D` switches to the detailed
 agenda. The same snapshot drives both layouts.
@@ -20,11 +44,10 @@ For example, for a Sunday through Thursday workweek, 08:00 to 18:00 local:
 
 ```elisp
 (setq teams4e-calendar-work-days '(0 1 2 3 4)
-      teams4e-calendar-work-hours '(8 . 18)
-      teams4e-calendar-start-layout 'compact) ; or 'detailed
+      teams4e-calendar-work-hours '(8 . 18))
 ```
 
-The default is a chronological, day-grouped agenda covering seven days from
+The underlying day-grouped agenda covers seven days from
 today, not the remainder of the calendar week. Thursday therefore includes the
 following Monday, Tuesday, and Wednesday. `t` starts a fresh seven-day window
 from today; `w` starts one from the selected date. Day navigation within the
@@ -47,7 +70,7 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `C-u F` | Choose a different minimum free duration |
 | `s` | Jump to a visible meeting through completion, without changing filters |
 | `W` | Jump to the overview of the loaded range |
-| `2` / `3` | Compare two or three days, aligned by actual start time |
+| `1` / `2` / `3` | Open one, two or three days around the selected invitation |
 | `7` | Weekline: see seven day strips and the selected day's agenda |
 | `P` | Plan on a half-hour grid, with up to seven days side by side |
 | `i` | Review upcoming invitations, with conflicts first |
@@ -87,8 +110,31 @@ Press `q` to return to the agenda or `g` to refresh it. Switching between views
 and moving within the loaded dates do not contact Graph. Starting from a
 one-day agenda loads a week. Incomplete calendars never offer free slots.
 
-**Two or three days.** Press `2` (`teams4e-calendar-two-days`) or `3`
-(`teams4e-calendar-three-days`). Start times share one axis on the left.
+**Compact.** `M-x teams4e-calendar-compact` opens the two-day view even if
+your preferred comparison is aligned. Each column follows its own clock.
+Subjects wrap inside their day. Every line of a meeting uses the same
+invitation ID. `+` marks meetings you host, `~` a tentative RSVP, and `?` a
+reply needed. A bracket connects a group of overlaps. For example, if A
+overlaps B and B overlaps C, selecting A underlines B, not C. Empty dates
+get a short separate row when there are busy dates. Narrow splits stack
+days rather than dropping any meetings.
+
+| Compact keys | Action |
+| --- | --- |
+| `1`, `2`, `3` | `teams4e-calendar-one-day`, `teams4e-calendar-two-days`, `teams4e-calendar-three-days` |
+| `[` / `]` | Previous / next invitation awaiting a response |
+| `{` / `}` | Previous / next group of overlapping meetings |
+| `p` / `n` | Previous / next free interval |
+| `s` | Choose a displayed invitation by title, day or time |
+| `SPC` | Move between a meeting and its adjacent opening |
+| `=` | Switch between Compact and Aligned without changing your preference |
+
+The jumps wrap within the displayed dates, finishing each day in order.
+`i` reviews outstanding invitations across the entire loaded range; `X`
+does the same for conflicts. Customize the keys in
+`teams4e-calendar-weekline-mode-map` and its parent `teams4e-calendar-plan-mode-map`.
+
+**Aligned.** Press `=`. Start times share one axis on the left.
 A long meeting takes one row, not a stack of half hours. `|` means a meeting
 continues. `!` marks an overlap, `?` an unanswered invitation. Simultaneous
 meetings have separate rows and actions. Select a title to see its full
@@ -104,7 +150,7 @@ working hours and days. An event marked free doesn't block them.
 
 **Weekline.** Press `7` (`teams4e-calendar-weekline`). Each date gets one strip;
 the selected date's events appear below it. Narrow splits use this layout
-for two and three days too. The strips cover working hours (`z` for 24 hours);
+for Aligned comparisons too. The strips cover working hours (`z` for 24 hours);
 the event list still includes appointments outside those hours. Graphical
 Emacs uses SVG when available. Set `teams4e-calendar-weekline-graphics` to
 `nil` for the terminal-style strips everywhere.
@@ -115,13 +161,13 @@ The [three-day view](assets/calendar-three-days.png), two-day view and
 Weekline above are [graphical Emacs captures](assets/calendar-weekline-capture.json)
 of the same synthetic calendar. The example uses all seven days as workdays.
 
-In these three views:
+In Compact, Aligned and Weekline:
 
 | Default key | Action |
 | --- | --- |
 | `h` / `l` | Change day within the loaded range, keeping the same time of day where possible |
 | `j` / `k`, `M-j` / `M-k` | Move between entries on the selected day |
-| `[` / `]` | Page backward or forward by two, three or seven dates |
+| `H` / `L` | Page by the visible span; outside Compact, `[` / `]` also page |
 | `t` / `.` | Return to now or choose a date |
 | `RET` / `a` / `r` | Open the invitation, choose an action, or check availability |
 | `/` | Find uninterrupted time (default 90 minutes); repeat to clear |
@@ -139,12 +185,16 @@ not a calendar update. Review it before sending or cancel with `C-c C-k`.
 Use `M-x customize-group RET teams4e-calendar RET` or, for example:
 
 ```elisp
-(setq teams4e-calendar-start-layout 'three-days ; also 'two-days or 'weekline
+(setq teams4e-calendar-start-layout 'two-days ; one-day, two-days, three-days, weekline
+      teams4e-calendar-weekline-layout 'compact ; or 'aligned
       teams4e-calendar-weekline-minutes 90)
 ```
 
-The default remains `compact`. The layout setting applies when creating the
-calendar buffer. In an existing agenda use the corresponding key directly.
+The startup setting applies when creating the calendar buffer. For backwards
+compatibility, `teams4e-calendar-start-layout` set to `'compact` or `'detailed`
+still opens the single-column agenda. The comparison style is a separate
+setting, `teams4e-calendar-weekline-layout`. In an existing agenda use the
+corresponding key directly.
 
 **Time grid** (`teams4e-calendar-planner`). Each column is one local day.
 Use `h/l` to move between days, including beyond the visible columns on a
@@ -297,7 +347,7 @@ Free and declined/cancelled events have subdued titles. RSVP remains separate
 text: accepting a "free" invitation does not make it look busy.
 A `>` marks a timed row covering now when the agenda is rendered.
 
-The compact agenda is the default. `S` (`teams4e-calendar-toggle-duration`)
+In the single-column agenda, `S` (`teams4e-calendar-toggle-duration`)
 makes longer meetings and free intervals taller, using 30 minutes per logical
 line. Customize `teams4e-calendar-duration-scaled` to start in this view, and
 `teams4e-calendar-minutes-per-row` to change its scale. Blocks use at least two
@@ -309,7 +359,7 @@ Toggling does not fetch data or change your selected event.
 
 [Duration-scaled agenda in real Emacs with Moe](assets/calendar-duration.png)
 shows the same synthetic calendar with its summary folded and longer free
-intervals taking more space. The compact agenda screenshots use the default.
+intervals taking more space. The day plan screenshots use unscaled rows.
 
 Free gaps describe **this calendar only**, not all your calendars. Busy,
 tentative, out-of-office, and unknown availability block time; free,
@@ -665,11 +715,12 @@ For Lisp-only calendar updates in an existing session, evaluate with `M-:`:
   (load "teams4e-calendar-ui.el")
   (load "teams4e-calendar-plan.el")
   (load "teams4e-calendar-weekline.el")
-  (teams4e-calendar))
+  (load "teams4e-calendar-compact.el")
+  (teams4e-calendar-compact))
 ```
 
-This reinstalls the agenda's buffer-local Evil navigation bindings and redraws
-from the current snapshot without fetching. The invite pane uses a standard
+This opens Compact from the current agenda. It can reuse the existing snapshot
+if the requested dates are loaded. The invite pane uses a standard
 Emacs display action that is also tested with Spacemacs' window-purpose enabled.
 Reopen an invitation to install the new reader binding in an existing pane.
 For this creation update, reload `teams4e-calendar-create.el` as well if it was

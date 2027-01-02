@@ -606,26 +606,38 @@ This is a useful calendar companion, not a complete replacement for Outlook.
 
 ## Independent Calendar
 
+<!-- Compact calendar guide: MDF, OpenAI GPT-5 (Codex) -->
+
 `M-x teams4e-calendar` opens an event-first Outlook calendar, separate from the
 Teams meeting-chat view. Ordinary appointments, focus blocks, all-day events,
 and recurring occurrences appear even when there is no associated Teams chat.
 
-Start with `t`. The day plan marks **NOW** and **NEXT**, counts unanswered
-invitations, and shows the longest usable opening left in your day. Press
-`RET` on a free row to draft a meeting there, or `B` for personal focus time.
-On an invitation, `RET` opens its details and `p` shows the guest list and
-responses. `a V` calls one guest or the organizer; `v` joins the meeting.
-`D` switches to the detailed agenda. To start there instead, set
-`teams4e-calendar-start-layout` to `'detailed`.
+The default **Compact** view puts today and tomorrow side by side. Each day
+flows independently, so a long subject can wrap without pushing the other
+day down. Press `1`, `2` or `3` to change the number of days around the selected
+meeting. Press `=` to [align meetings by start time](assets/calendar-three-days.png).
 
-Press `2` or `3` to [compare the next two or three days](CALENDAR.md#planning-views).
-Meetings line up by start time. The green number after a meeting is the
-uninterrupted time before the next commitment. Press `SPC` to select that gap,
-then `B` to draft a focus block. `7` opens [Weekline](assets/calendar-weekline.png)
-with one strip per day. In all three views `/` finds openings of a given length
-and `TAB` previews moving a meeting you organize. Neither command sends an update.
+![Compact in Emacs with Moe: two days, free intervals and a conflicting invitation](assets/calendar-compact.png)
 
-![Three days with exact start times, overlaps and the free time after each meeting](assets/calendar-three-days.png)
+Try `]` to visit an unanswered invitation, then `a` for its actions. If it
+clashes, the other meetings it overlaps have underlined times. Press `r` to
+check everyone's availability, or `n` then `B` to draft focus time in the next
+opening. Moving around never sends a response.
+
+| Default keys in Compact | Action |
+| --- | --- |
+| `j` / `k`, `h` / `l`, `H` / `L` | Move by entry, day, or page |
+| `[` / `]`, `{` / `}`, `p` / `n` | Previous / next reply needed, conflict group, or free interval |
+| `s`, `t`, `.` | Find a meeting, return to now, or choose a date |
+| `RET`, `a`, `r`, `v`, `T` | Read, act, reschedule, join, or open chat |
+| `SPC`, `+`, `B` | Switch to the adjacent opening, draft a meeting, or draft focus time |
+| `?`, `q` | Show actions and active bindings, or return to the agenda |
+
+In an existing session use `M-x teams4e-calendar-compact`. Customize
+`teams4e-calendar-start-layout` and `teams4e-calendar-weekline-layout` for
+[other defaults](CALENDAR.md#planning-views). `7` opens [Weekline](assets/calendar-weekline.png).
+In both views `/` finds openings of a given length and `TAB` previews moving a
+meeting you organize. Neither command sends an update.
 
 The other [planning views](CALENDAR.md#planning-views) work from the same loaded
 calendar. Press `P` for the half-hour grid. On a free half hour, `+`
@@ -639,7 +651,8 @@ then `r` on the one you want to move. `q` returns to your place in the agenda.
 Compare the [invitation inbox](assets/calendar-invitations.png) with the
 [exact overlaps](assets/calendar-clashes.png) for this same week.
 
-The day-grouped agenda centers on the current or nearest time on first load.
+Press `q` from the planner for the day-grouped agenda, or `D` there to expand
+the details. The agenda centers on the current or nearest time on first load.
 By default it shows seven days from today, including next week's workdays even
 when opened on Thursday. `t` resets that window to today; `w` starts it on the
 selected date. Traditional calendar-week boundaries remain configurable with
@@ -703,8 +716,8 @@ event details once per loaded search range; shared subjects and locations depend
 on Exchange sharing permissions. Private blocks remain masked, and unavailable
 details are never presented as confirmed free time. No new consent is requested.
 
-`S` toggles optional duration-scaled blocks: longer meetings and free intervals
-take more vertical space. The compact agenda remains the default. Customize
+In the agenda, `S` toggles duration-scaled blocks: longer meetings and free
+intervals take more vertical space. Customize
 `teams4e-calendar-duration-scaled` and `teams4e-calendar-minutes-per-row` to suit
 your reading preferences. This remains an agenda rather than a spatial grid;
 overlapping meetings are still separate entries.
