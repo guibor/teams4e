@@ -47,6 +47,8 @@ so moving by a day across DST does not assume every day has 24 hours.
 | `C-u F` | Choose a different minimum free duration |
 | `s` | Jump to a visible meeting through completion, without changing filters |
 | `W` | Jump to the overview of the loaded range |
+| `2` / `3` | Compare two or three days, aligned by actual start time |
+| `7` | Weekline: see seven day strips and the selected day's agenda |
 | `P` | Plan on a half-hour grid, with up to seven days side by side |
 | `i` | Review upcoming invitations, with conflicts first |
 | `X` | See exact upcoming overlaps and act on each meeting |
@@ -78,11 +80,71 @@ so moving by a day across DST does not assume every day has 24 hours.
 
 ### Planning Views
 
-From the agenda, switch between the three views with `P`, `i` and `X`. They
-share one reusable buffer. Press the same key again or `q` to return to the
-agenda. `g` refreshes the owning calendar. Switching views and moving around
-do not contact Graph. All three show the **unfiltered, loaded range** of the
-selected calendar. A loading or incomplete range does not produce a plan.
+<!-- Weekline documentation authors: MDF, OpenAI GPT-5 (Codex) -->
+
+All planning views share one buffer and the agenda's **unfiltered** calendar.
+Press `q` to return to the agenda or `g` to refresh it. Switching between views
+and moving within the loaded dates do not contact Graph. Starting from a
+one-day agenda loads a week. Incomplete calendars never offer free slots.
+
+**Two or three days.** Press `2` (`teams4e-calendar-two-days`) or `3`
+(`teams4e-calendar-three-days`). Start times share one axis on the left.
+A long meeting takes one row, not a stack of half hours. `|` means a meeting
+continues. `!` marks an overlap, `?` an unanswered invitation. Simultaneous
+meetings have separate rows and actions. Select a title to see its full
+name and exact interval in the header.
+
+![Two local days with an overlapping invitation](assets/calendar-two-days.png)
+
+The **Free** column is the time *after* the meeting. For example, if a review
+ends at 10:30 and the next commitment starts at 11:00, the review shows
+`30m`. Press `SPC` to select those 30 minutes. `B` drafts focus time, `+` drafts
+a meeting, and `SPC` returns to the review. Green openings use your configured
+working hours and days. An event marked free doesn't block them.
+
+**Weekline.** Press `7` (`teams4e-calendar-weekline`). Each date gets one strip;
+the selected date's events appear below it. Narrow splits use this layout
+for two and three days too. The strips cover working hours (`z` for 24 hours);
+the event list still includes appointments outside those hours. Graphical
+Emacs uses SVG when available. Set `teams4e-calendar-weekline-graphics` to
+`nil` for the terminal-style strips everywhere.
+
+![Weekline with the longest opening on each day](assets/calendar-weekline.png)
+
+The [three-day view](assets/calendar-three-days.png), two-day view and
+Weekline above are [graphical Emacs captures](assets/calendar-weekline-capture.json)
+of the same synthetic calendar. The example uses all seven days as workdays.
+
+In these three views:
+
+| Default key | Action |
+| --- | --- |
+| `h` / `l` | Change day within the loaded range, keeping the same time of day where possible |
+| `j` / `k`, `M-j` / `M-k` | Move between entries on the selected day |
+| `[` / `]` | Page backward or forward by two, three or seven dates |
+| `t` / `.` | Return to now or choose a date |
+| `RET` / `a` / `r` | Open the invitation, choose an action, or check availability |
+| `/` | Find uninterrupted time (default 90 minutes); repeat to clear |
+| `TAB` | Preview a move for a meeting you organize; repeat to return |
+
+**Find time without moving anything first.** Type `/ 90 RET`. Days with
+room show bookable intervals. Where none fits, a `Move` row means that
+relocating a meeting you own could make room. It is **not a free slot**.
+`TAB` compares the closest alternative and the longest opening, when distinct.
+Suggestions keep the original duration and use real gaps on the same day.
+They consider only this calendar; use `r` for attendees' availability.
+`RET` on a proposed alternative opens an edit form for that occurrence,
+not a calendar update. Review it before sending or cancel with `C-c C-k`.
+
+Use `M-x customize-group RET teams4e-calendar RET` or, for example:
+
+```elisp
+(setq teams4e-calendar-start-layout 'three-days ; also 'two-days or 'weekline
+      teams4e-calendar-weekline-minutes 90)
+```
+
+The default remains `compact`. The layout setting applies when creating the
+calendar buffer. In an existing agenda use the corresponding key directly.
 
 **Time grid** (`teams4e-calendar-planner`). Each column is one local day.
 Use `h/l` to move between days, including beyond the visible columns on a
@@ -601,6 +663,8 @@ For Lisp-only calendar updates in an existing session, evaluate with `M-:`:
 (progn
   (load "teams4e-calendar.el")
   (load "teams4e-calendar-ui.el")
+  (load "teams4e-calendar-plan.el")
+  (load "teams4e-calendar-weekline.el")
   (teams4e-calendar))
 ```
 

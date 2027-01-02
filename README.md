@@ -618,8 +618,17 @@ responses. `a V` calls one guest or the organizer; `v` joins the meeting.
 `D` switches to the detailed agenda. To start there instead, set
 `teams4e-calendar-start-layout` to `'detailed`.
 
-Three [planning views](CALENDAR.md#planning-views) work from the same loaded
-calendar. Press `P` to compare days side by side. On a free half hour, `+`
+Press `2` or `3` to [compare the next two or three days](CALENDAR.md#planning-views).
+Meetings line up by start time. The green number after a meeting is the
+uninterrupted time before the next commitment. Press `SPC` to select that gap,
+then `B` to draft a focus block. `7` opens [Weekline](assets/calendar-weekline.png)
+with one strip per day. In all three views `/` finds openings of a given length
+and `TAB` previews moving a meeting you organize. Neither command sends an update.
+
+![Three days with exact start times, overlaps and the free time after each meeting](assets/calendar-three-days.png)
+
+The other [planning views](CALENDAR.md#planning-views) work from the same loaded
+calendar. Press `P` for the half-hour grid. On a free half hour, `+`
 starts a meeting draft and `B` drafts focus time. Press `i` to review pending
 invitations, with clashes first, or `X` to see exactly which minutes overlap.
 For example, on a conflicting invitation press `X` to see the other meeting,
