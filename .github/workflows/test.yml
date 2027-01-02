@@ -60,8 +60,9 @@ jobs:
           path: .tmp/window-purpose
       - name: Test calendar with Evil and window-purpose
         run: |
-          emacs -Q --batch -L . -L .tmp/evil -L .tmp/window-purpose \
+          emacs -Q --batch -L . -L tests -L .tmp/evil -L .tmp/window-purpose \
             -l evil -l window-purpose -l tests/teams4e-calendar-tests.el \
+            -l tests/teams4e-calendar-weekline-tests.el \
             -f ert-run-tests-batch-and-exit
       - name: Check out Markdown test dependency
         uses: actions/checkout@v4

@@ -12,6 +12,10 @@
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function evil-local-set-key "evil-core" (state key def))
 (declare-function evil-make-overriding-map "evil-core" (keymap &optional state copy))
+(declare-function teams4e-calendar-weekline--render "teams4e-calendar-weekline" (&optional target))
+(declare-function teams4e-calendar-weekline--move "teams4e-calendar-weekline" (step by-day))
+(declare-function teams4e-calendar-weekline--review "teams4e-calendar-weekline" ())
+(declare-function teams4e-calendar-weekline--shift "teams4e-calendar-weekline" (direction))
 
 (defconst teams4e-calendar-plan--name "*Teams Calendar Plan*")
 (defvar-local teams4e-calendar-plan--view nil)
@@ -282,6 +286,11 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
 
 (defun teams4e-calendar-plan--render (&optional target id)
   "Derive this view again, preferring TARGET or the selected event ID."
+  (if (eq teams4e-calendar-plan--view 'weekline)
+      (teams4e-calendar-weekline--render target)
+    (teams4e-calendar-plan--render-standard target id)))
+
+(defun teams4e-calendar-plan--render-standard (target id)
   (let* ((inhibit-read-only t)
          (teams4e-calendar--parsed-times (make-hash-table :test #'eq))
          (owner (teams4e-calendar-plan--owner))
@@ -345,6 +354,16 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
       (pop-to-buffer-same-window teams4e-calendar--owner)
     (quit-window)))
 
+(defun teams4e-calendar-plan--open (owner view mode)
+  "Display a single planning buffer in MODE for VIEW of OWNER."
+  (with-current-buffer owner
+    (add-hook 'teams4e-calendar--after-render-hook #'teams4e-calendar-plan--sync nil t))
+  (pop-to-buffer-same-window (get-buffer-create teams4e-calendar-plan--name))
+  (unless (eq major-mode mode) (funcall mode))
+  (setq teams4e-calendar--owner owner teams4e-calendar-plan--view view
+        teams4e-calendar-plan--resume nil)
+  (goto-char (point-min)))
+
 (defun teams4e-calendar-plan--show (view)
   (if (eq view teams4e-calendar-plan--view)
       (teams4e-calendar-plan-quit)
@@ -354,13 +373,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
                      (and id (teams4e-calendar--time (cadr (teams4e-calendar--context)) 'start))
                      (get-text-property (point) 'teams4e-calendar-day-time)
                      (buffer-local-value 'teams4e-calendar--date owner))))
-      (with-current-buffer owner
-        (add-hook 'teams4e-calendar--after-render-hook #'teams4e-calendar-plan--sync nil t))
-      (pop-to-buffer-same-window (get-buffer-create teams4e-calendar-plan--name))
-      (unless (derived-mode-p 'teams4e-calendar-plan-mode) (teams4e-calendar-plan-mode))
-      (setq teams4e-calendar--owner owner teams4e-calendar-plan--view view
-            teams4e-calendar-plan--resume nil)
-      (goto-char (point-min))
+      (teams4e-calendar-plan--open owner view #'teams4e-calendar-plan-mode)
       (teams4e-calendar-plan--render
        (when (eq view 'grid) (teams4e-calendar-plan--grid-key time))
        (and (eq view 'clashes) id)))))
@@ -385,6 +398,11 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
 
 (defun teams4e-calendar-plan--move (step &optional by-day)
   "Move STEP rows or, with BY-DAY, dates.  Never fetch on motion."
+  (if (eq teams4e-calendar-plan--view 'weekline)
+      (teams4e-calendar-weekline--move step by-day)
+    (teams4e-calendar-plan--move-standard step by-day)))
+
+(defun teams4e-calendar-plan--move-standard (step by-day)
   (let* ((key (teams4e-calendar-plan--item))
          (day (get-text-property (point) 'teams4e-calendar-day-time))
          (back (< step 0)))
@@ -433,19 +451,27 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
     (with-current-buffer owner (call-interactively command))
     (let ((date (buffer-local-value 'teams4e-calendar--date owner)))
       (teams4e-calendar-plan--render
-       (when grid
-         (if (and index (not (eq command #'teams4e-calendar-today)))
-             (list 'grid (teams4e-calendar--midnight date) index)
-           (teams4e-calendar-plan--grid-key date)))))))
+       (cond ((eq teams4e-calendar-plan--view 'weekline)
+              (list 'line (teams4e-calendar--midnight date) nil (float-time date)))
+             (grid
+              (if (and index (not (eq command #'teams4e-calendar-today)))
+                  (list 'grid (teams4e-calendar--midnight date) index)
+                (teams4e-calendar-plan--grid-key date))))))))
 
 (defun teams4e-calendar-plan-today ()
   (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-today))
 (defun teams4e-calendar-plan-date ()
   (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-goto-date))
 (defun teams4e-calendar-plan-later ()
-  (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-next-period))
+  (interactive)
+  (if (eq teams4e-calendar-plan--view 'weekline)
+      (teams4e-calendar-weekline--shift 1)
+    (teams4e-calendar-plan--navigate #'teams4e-calendar-next-period)))
 (defun teams4e-calendar-plan-earlier ()
-  (interactive) (teams4e-calendar-plan--navigate #'teams4e-calendar-previous-period))
+  (interactive)
+  (if (eq teams4e-calendar-plan--view 'weekline)
+      (teams4e-calendar-weekline--shift -1)
+    (teams4e-calendar-plan--navigate #'teams4e-calendar-previous-period)))
 
 (defun teams4e-calendar-plan-find-free ()
   "Pick an exact opening, including one between half hours, in the agenda."
@@ -478,7 +504,10 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
 (defun teams4e-calendar-plan-focus ()
   "Draft a focus block starting at this free cell."
   (interactive)
-  (teams4e-calendar-plan-draft (read-number "Focus block (minutes): " teams4e-calendar-focus-duration)))
+  (teams4e-calendar-plan-draft
+   (read-number "Focus block (minutes): "
+                (or (get-text-property (point) 'teams4e-calendar-plan-minutes)
+                    teams4e-calendar-focus-duration))))
 
 (defun teams4e-calendar-plan--choose-id ()
   "Resolve a multi-event cell once, rejecting changes during completion."
@@ -507,10 +536,13 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
 (defun teams4e-calendar-plan-activate ()
   "Read a meeting, choose among multiple events or draft in a free slot."
   (interactive)
-  (if (get-text-property (point) 'teams4e-calendar-plan-slot)
-      (teams4e-calendar-plan-draft)
-    (let ((teams4e-calendar--event-id (teams4e-calendar-plan--choose-id)))
-      (teams4e-calendar-open-event))))
+  (cond ((get-text-property (point) 'teams4e-calendar-move)
+         (teams4e-calendar-weekline--review))
+        ((get-text-property (point) 'teams4e-calendar-plan-slot)
+         (teams4e-calendar-plan-draft))
+        (t
+         (let ((teams4e-calendar--event-id (teams4e-calendar-plan--choose-id)))
+           (teams4e-calendar-open-event)))))
 
 (defvar teams4e-calendar-plan-mode-map
   (let ((map (make-sparse-keymap)))
@@ -535,6 +567,12 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
       (define-key map (kbd (car binding)) (cdr binding)))
     map))
 
+(dolist (entry '(("2" . teams4e-calendar-two-days)
+                 ("3" . teams4e-calendar-three-days)
+                 ("7" . teams4e-calendar-weekline)))
+  (when (memq (lookup-key teams4e-calendar-plan-mode-map (kbd (car entry))) '(nil digit-argument))
+    (define-key teams4e-calendar-plan-mode-map (kbd (car entry)) (cdr entry))))
+
 (define-derived-mode teams4e-calendar-plan-mode special-mode "Calendar Plan"
   "Plan meetings or review upcoming invitations in the loaded agenda."
   (setq-local bidi-paragraph-direction 'left-to-right
@@ -553,7 +591,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   (add-hook 'post-command-hook #'teams4e-calendar-plan--describe-cell nil t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
-      (dolist (key '("q" "P" "i" "X" "g" "j" "M-j" "k" "M-k" "h" "l" "RET"
+      (dolist (key '("q" "P" "2" "3" "7" "i" "X" "g" "j" "M-j" "k" "M-k" "h" "l" "RET"
                      "[" "]" "t" "." "F" "z" "e" "+" "B" "?" "a" "r" "T" "v" "C" "f" "o" "O"))
         (evil-local-set-key state (kbd key) (lookup-key teams4e-calendar-plan-mode-map (kbd key)))))))
 
