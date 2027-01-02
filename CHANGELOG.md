@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Open the calendar with today and tomorrow in Compact. Switch between
+  one, two and three independent day columns with `1`, `2`, `3`. Jump between
+  unanswered invitations (`[` / `]`), conflicts (`{` / `}`) and openings (`p` / `n`).
+  `H` / `L` page by the visible span. `=` restores aligned times; `q` returns to
+  the agenda. The previous `teams4e-calendar-start-layout` value `'compact`
+  still opens the single-column agenda.
+
 - Fix HTTP 400 when accepting an invitation without notifying the organizer.
   The Graph backend now omits the comment for empty or whitespace-only notes.
   Update the installed backend; no Emacs keybinding changes are needed.

@@ -351,7 +351,9 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   "Return to the original agenda without moving its point."
   (interactive)
   (if (buffer-live-p teams4e-calendar--owner)
-      (pop-to-buffer-same-window teams4e-calendar--owner)
+      (progn
+        (pop-to-buffer-same-window teams4e-calendar--owner)
+        (setq teams4e-calendar--active-plan nil))
     (quit-window)))
 
 (defun teams4e-calendar-plan--open (owner view mode)
@@ -362,6 +364,8 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   (unless (eq major-mode mode) (funcall mode))
   (setq teams4e-calendar--owner owner teams4e-calendar-plan--view view
         teams4e-calendar-plan--resume nil)
+  (let ((plan (current-buffer)))
+    (with-current-buffer owner (setq teams4e-calendar--active-plan plan)))
   (goto-char (point-min)))
 
 (defun teams4e-calendar-plan--show (view)
@@ -486,7 +490,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   (interactive)
   (let ((slot (get-text-property (point) 'teams4e-calendar-plan-slot))
         (range teams4e-calendar-plan--range))
-    (unless slot (user-error "Choose an available half hour in the planner"))
+    (unless slot (user-error "Choose an opening in the planner"))
     (with-current-buffer (teams4e-calendar-plan--owner)
       (let ((teams4e-calendar-free-gap-minutes 1))
         (unless (and (equal range (teams4e-calendar--key))
@@ -567,7 +571,8 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
       (define-key map (kbd (car binding)) (cdr binding)))
     map))
 
-(dolist (entry '(("2" . teams4e-calendar-two-days)
+(dolist (entry '(("1" . teams4e-calendar-one-day)
+                 ("2" . teams4e-calendar-two-days)
                  ("3" . teams4e-calendar-three-days)
                  ("7" . teams4e-calendar-weekline)))
   (when (memq (lookup-key teams4e-calendar-plan-mode-map (kbd (car entry))) '(nil digit-argument))
@@ -591,7 +596,7 @@ Omit skipped or repeated clock slots instead of guessing a DST offset."
   (add-hook 'post-command-hook #'teams4e-calendar-plan--describe-cell nil t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
-      (dolist (key '("q" "P" "2" "3" "7" "i" "X" "g" "j" "M-j" "k" "M-k" "h" "l" "RET"
+      (dolist (key '("q" "P" "1" "2" "3" "7" "i" "X" "g" "j" "M-j" "k" "M-k" "h" "l" "RET"
                      "[" "]" "t" "." "F" "z" "e" "+" "B" "?" "a" "r" "T" "v" "C" "f" "o" "O"))
         (evil-local-set-key state (kbd key) (lookup-key teams4e-calendar-plan-mode-map (kbd key)))))))
 

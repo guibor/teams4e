@@ -23,7 +23,7 @@ compile:
 	$(EMACS) -Q --batch -L . -f batch-byte-compile \
 		teams4e-config.el teams4e-ui.el teams4e-advanced.el teams4e-people.el teams4e-compose.el teams4e-reply-agent.el \
 		teams4e-meetings.el teams4e-reschedule.el teams4e-calendar.el teams4e-calendar-create.el teams4e-calendar-ui.el teams4e-calendar-plan.el \
-		teams4e-calendar-weekline.el \
+		teams4e-calendar-weekline.el teams4e-calendar-compact.el \
 		teams4e-outbox.el teams4e-evil.el teams4e-companion.el teams4e.el
 
 clean:

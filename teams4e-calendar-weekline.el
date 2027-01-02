@@ -2,13 +2,15 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; A shared start-time axis for two or three days, or one strip per date
-;; with the selected day's agenda.  The agenda owns the only event list.
+;; Independent agendas or a shared start-time axis for one to three days,
+;; or a week of strips and a day agenda.  The agenda owns the only event list.
 ;; Rows are (START END EVENT [MOVE GAP-AFTER]); a standalone gap has no EVENT.
 
 ;;; Code:
 (require 'teams4e-calendar-plan)
 (require 'svg)
+
+(autoload 'teams4e-calendar-compact--draw "teams4e-calendar-compact")
 
 (declare-function evil-local-set-key "evil-core" (state key def))
 (declare-function evil-make-overriding-map "evil-core" (keymap &optional state copy))
@@ -17,6 +19,12 @@
 (defcustom teams4e-calendar-weekline-minutes 90
   "Initial uninterrupted duration, in minutes, for a Weekline search."
   :type 'natnum :group 'teams4e-calendar)
+
+(defcustom teams4e-calendar-weekline-layout 'compact
+  "How to display one, two or three days.
+Compact wraps subjects in independent agendas.  Aligned puts simultaneous
+starts on one row.  Use = to switch locally without changing this default."
+  :type '(choice (const compact) (const aligned)) :group 'teams4e-calendar)
 
 (defcustom teams4e-calendar-weekline-graphics t
   "Use proportional time strips on graphical frames with SVG support.
@@ -35,6 +43,19 @@ Otherwise draw the same information using fixed-width characters."
 (defvar-local teams4e-calendar-weekline--minutes nil)
 (defvar-local teams4e-calendar-weekline--preview nil)
 (defvar-local teams4e-calendar-weekline--width nil)
+(defvar-local teams4e-calendar-weekline--gap-return nil
+  "Opening and origin positions for a round trip within one rendering.")
+
+(defun teams4e-calendar-weekline--day-view-p ()
+  "Whether we are comparing days rather than searching or previewing."
+  (and (< teams4e-calendar-weekline--span 7)
+       (not teams4e-calendar-weekline--minutes)
+       (not teams4e-calendar-weekline--preview)))
+
+(defun teams4e-calendar-weekline--compact-p ()
+  "Whether this view uses independent day columns."
+  (and (eq teams4e-calendar-weekline-layout 'compact)
+       (teams4e-calendar-weekline--day-view-p)))
 
 (defun teams4e-calendar-weekline--gaps (day)
   "Return genuine remaining working intervals on DAY, including small gaps."
@@ -441,6 +462,7 @@ Simultaneous starts get separate rows with separate invitation identities."
   (let ((p (point-min)) rows)
     (while (< p (point-max))
       (when (and (equal day (get-text-property p 'teams4e-calendar-day-time))
+                 (not (get-text-property p 'teams4e-calendar-continuation))
                  (or (not vertical) (not (get-text-property p 'teams4e-calendar-inline-gap)))
                  (get-text-property p 'teams4e-calendar-row-start))
         (push p rows))
@@ -483,31 +505,46 @@ Simultaneous starts get separate rows with separate invitation identities."
                  (when (equal day (teams4e-calendar--midnight (current-time))) (float-time))))
          (page (teams4e-calendar-weekline--page days day))
          (minutes teams4e-calendar-weekline--minutes)
+         ;; Build the normal projection even for TAB: a preview can fail
+         ;; or disappear on refresh.  Its fallback still needs real gap rows.
+         (compact (let ((teams4e-calendar-weekline--preview nil))
+                    (teams4e-calendar-weekline--compact-p)))
          (width (max 26 (1- (window-body-width (teams4e-calendar-weekline--window)))))
          (columns (and (< teams4e-calendar-weekline--span 7) (>= width (+ 6 (* 23 (length page)))))))
     (setq teams4e-calendar-plan--range (with-current-buffer owner (teams4e-calendar--key))
           teams4e-calendar-plan--resume (and (not complete) key)
+          teams4e-calendar-weekline--gap-return nil
           teams4e-calendar-weekline--first (car page) teams4e-calendar-weekline--width width)
     (erase-buffer)
-    (insert (teams4e-calendar-weekline--field
-             (concat (if (= teams4e-calendar-weekline--span 7) "Weekline" (format "%d days" teams4e-calendar-weekline--span))
-                     (when minutes (format "   %dm+" minutes))
-                     (format-time-string "   %d %b" (car page))
-                     (format-time-string " - %d %b" (car (last page)))
-                     (if (> width 68) (concat "   " (buffer-local-value 'teams4e-calendar--name owner)
-                                              "   Unfiltered") ""))
-             width 'bold) "\n\n")
+    (unless (and complete compact)
+      (insert (teams4e-calendar-weekline--field
+               (concat (pcase teams4e-calendar-weekline--span
+                         (7 "Weekline") (1 "1 day") (n (format "%d days" n)))
+                       (when minutes (format "   %dm+" minutes))
+                       (format-time-string "   %d %b" (car page))
+                       (format-time-string " - %d %b" (car (last page)))
+                       (if (> width 68) (concat "   " (buffer-local-value 'teams4e-calendar--name owner)
+                                                "   Unfiltered") ""))
+               width 'bold) "\n\n"))
     (if (not complete)
         (insert (propertize (if (buffer-local-value 'teams4e-calendar--loading owner)
                                 "Loading calendar..." "Incomplete calendar. Refresh with g.")
                             'face 'warning))
-      (let* ((data (with-current-buffer owner
-                     (mapcar (lambda (d) (teams4e-calendar-weekline--data d minutes (or columns (>= width 54)))) page)))
+      (let* ((inline (and (not compact) (or columns (>= width 54))))
+             (data (with-current-buffer owner
+                     (mapcar (lambda (d) (teams4e-calendar-weekline--data d minutes inline)) page)))
              (selected (nth (seq-position page day #'equal) data)))
         (unless (and teams4e-calendar-weekline--preview (teams4e-calendar-weekline--comparison selected))
           (setq teams4e-calendar-weekline--preview nil)
-          (if columns (teams4e-calendar-weekline--columns data day) (teams4e-calendar-weekline--strip data day)))))
-    (goto-char (if complete (teams4e-calendar-weekline--locate day key at) (point-min)))))
+          (cond (compact (teams4e-calendar-compact--draw data width))
+                (columns (teams4e-calendar-weekline--columns data day))
+                (t (teams4e-calendar-weekline--strip data day))))))
+    (setq mode-name (cond (teams4e-calendar-weekline--preview "Move preview")
+                          (minutes "Openings")
+                          (compact (format "Compact %dd" teams4e-calendar-weekline--span))
+                          (t "Weekline")))
+    (goto-char (if complete (teams4e-calendar-weekline--locate day key at) (point-min)))
+    (set-buffer-modified-p nil)))
 
 (defun teams4e-calendar-weekline--resize (window)
   (when (and (eq (current-buffer) (window-buffer window))
@@ -541,35 +578,128 @@ Simultaneous starts get separate rows with separate invitation identities."
     (when day
       (if by-day
           (let* ((next (teams4e-calendar--midnight day step))
-                 (parts (or (and (equal (car-safe teams4e-calendar-weekline--clock) (teams4e-calendar-plan--item))
-                                 (cdr teams4e-calendar-weekline--clock))
-                            (decode-time (or time day))))
+                 (item (teams4e-calendar-plan--item))
+                 (travel (and (equal (car-safe teams4e-calendar-weekline--clock) item)
+                              teams4e-calendar-weekline--clock))
+                 (parts (or (nth 1 travel) (decode-time (or time day))))
+                 (origin (or (nth 2 travel) item))
+                 (key (and (equal next (cadr origin)) origin))
                  (date (decode-time next))
                  (at (encode-time 0 (nth 1 parts) (nth 2 parts) (nth 3 date)
                                   (nth 4 date) (nth 5 date))))
             (if (with-current-buffer (teams4e-calendar-plan--owner) (member next (teams4e-calendar-plan--days)))
                 (progn
                   (setq teams4e-calendar-weekline--preview nil)
-                  (teams4e-calendar-weekline--render (list 'line next nil (float-time at)))
-                  (setq teams4e-calendar-weekline--clock (cons (teams4e-calendar-plan--item) parts)))
-              (message "End of loaded range. Use [ or ] to change range.")))
+                  (if (and (teams4e-calendar-weekline--compact-p)
+                           (teams4e-calendar--find-item (list 'line next 'date)))
+                      (goto-char (teams4e-calendar-weekline--locate next key (float-time at)))
+                    (teams4e-calendar-weekline--render (list 'line next (nth 2 key) (float-time at))))
+                  (setq teams4e-calendar-weekline--clock
+                        (list (teams4e-calendar-plan--item) parts origin)))
+              (message "End of loaded range. Use H or L to change range.")))
         (setq teams4e-calendar-weekline--clock nil)
         (let* ((rows (teams4e-calendar-weekline--positions day t))
-               (parent (get-text-property (point) 'teams4e-calendar-inline-gap))
+               (parent (unless (teams4e-calendar-weekline--compact-p)
+                         (get-text-property (point) 'teams4e-calendar-inline-gap)))
                (origin (or (teams4e-calendar--find-item (if parent (list 'line day parent)
                                                           (teams4e-calendar-plan--item))) (point)))
                (next (if (> step 0) (seq-find (lambda (p) (> p origin)) rows)
                        (seq-find (lambda (p) (< p origin)) (reverse rows)))))
           (when next (goto-char next)))))))
 
+(defun teams4e-calendar-weekline--reading-order ()
+  "Return primary rows in date order rather than physical screen order."
+  (cl-loop for i below teams4e-calendar-weekline--span
+           for day = (teams4e-calendar--midnight teams4e-calendar-weekline--first i)
+           for start = (teams4e-calendar--find-item (list 'line day 'date))
+           append (cons start (teams4e-calendar-weekline--positions day))))
+
+(defun teams4e-calendar-weekline--jump (property label &optional back)
+  "Cycle through rows with PROPERTY named LABEL.  BACK reverses direction."
+  (unless (teams4e-calendar-weekline--compact-p)
+    (user-error "Choose Compact (=) in a 1, 2 or 3 day view"))
+  (let* ((rows (delq nil (teams4e-calendar-weekline--reading-order)))
+         (origin (teams4e-calendar--find-item (teams4e-calendar-plan--item)))
+         (order (if back (reverse rows) rows))
+         (from (memq origin order))
+         (match (lambda (p) (get-text-property p property)))
+         (target (or (seq-find match (cdr from)) (seq-find match order))))
+    (unless target (user-error "No %s in the displayed days" label))
+    (setq teams4e-calendar-weekline--clock nil)
+    (goto-char target)))
+
+(defun teams4e-calendar-weekline-next-reply ()
+  "Next unanswered invitation in Compact, otherwise next page."
+  (interactive)
+  (if (teams4e-calendar-weekline--compact-p)
+      (teams4e-calendar-weekline--jump 'teams4e-calendar-pending "unanswered invitations")
+    (teams4e-calendar-plan-later)))
+
+(defun teams4e-calendar-weekline-previous-reply ()
+  "Previous unanswered invitation in Compact, otherwise previous page."
+  (interactive)
+  (if (teams4e-calendar-weekline--compact-p)
+      (teams4e-calendar-weekline--jump 'teams4e-calendar-pending "unanswered invitations" t)
+    (teams4e-calendar-plan-earlier)))
+
+(defun teams4e-calendar-weekline-next-clash ()
+  "Jump to the next group of overlapping meetings."
+  (interactive)
+  (teams4e-calendar-weekline--jump 'teams4e-calendar-conflict-start "conflicts"))
+
+(defun teams4e-calendar-weekline-previous-clash ()
+  "Jump to the previous group of overlapping meetings."
+  (interactive)
+  (teams4e-calendar-weekline--jump 'teams4e-calendar-conflict-start "conflicts" t))
+
+(defun teams4e-calendar-weekline-next-gap ()
+  "Jump to the next usable opening."
+  (interactive)
+  (teams4e-calendar-weekline--jump 'teams4e-calendar-plan-slot "openings"))
+
+(defun teams4e-calendar-weekline-previous-gap ()
+  "Jump to the previous usable opening."
+  (interactive)
+  (teams4e-calendar-weekline--jump 'teams4e-calendar-plan-slot "openings" t))
+
+(defun teams4e-calendar-weekline-jump ()
+  "Choose an invitation in these columns by date, time or subject."
+  (interactive)
+  (let* ((n 0)
+         (choices
+          (cl-loop for p in (teams4e-calendar-weekline--reading-order)
+                   when (and p (get-text-property p 'teams4e-calendar-event))
+                   collect (cons (format "%2d. %s" (cl-incf n) (get-text-property p 'help-echo))
+                                 (get-text-property p 'teams4e-calendar-item))))
+         (range teams4e-calendar-plan--range))
+    (unless choices (user-error "No meetings in the displayed days"))
+    (let* ((choice (completing-read "Meeting: " choices nil t))
+           (pos (teams4e-calendar--find-item (cdr (assoc choice choices)))))
+      (unless (and (equal range teams4e-calendar-plan--range) pos)
+        (user-error "This view changed. Choose a meeting again"))
+      (setq teams4e-calendar-weekline--clock nil)
+      (goto-char pos))))
+
+(defun teams4e-calendar-weekline-toggle-layout ()
+  "Switch between Compact and time-aligned columns in this buffer."
+  (interactive)
+  (unless (teams4e-calendar-weekline--day-view-p)
+    (user-error "Choose 1, 2 or 3 days first and leave search or preview"))
+  (setq-local teams4e-calendar-weekline-layout
+              (if (teams4e-calendar-weekline--compact-p) 'aligned 'compact))
+  (teams4e-calendar-weekline--render))
+
 (defun teams4e-calendar-weekline-gap ()
   "Switch between a meeting and its actual free interval, without editing."
   (interactive)
-  (let* ((target (or (get-text-property (point) 'teams4e-calendar-gap-after)
-                     (get-text-property (point) 'teams4e-calendar-inline-gap)))
+  (let* ((after (get-text-property (point) 'teams4e-calendar-gap-after))
+         (target (or after (get-text-property (point) 'teams4e-calendar-inline-gap)))
          (day (get-text-property (point) 'teams4e-calendar-day-time))
-         (pos (and target (teams4e-calendar--find-item (list 'line day target)))))
+         (pos (if (eq (point) (car teams4e-calendar-weekline--gap-return))
+                  (cdr teams4e-calendar-weekline--gap-return)
+                (and target (teams4e-calendar--find-item (list 'line day target))))))
     (unless pos (user-error "No adjacent opening here; / finds free time"))
+    (setq teams4e-calendar-weekline--gap-return (and after (cons pos (point))))
     (goto-char pos)))
 
 (defun teams4e-calendar-weekline-click (event)
@@ -620,13 +750,17 @@ Simultaneous starts get separate rows with separate invitation identities."
         (teams4e-calendar-compose--set-interval (plist-get move :start) (plist-get move :end))
         (teams4e-calendar-compose--render)))))
 
-(defun teams4e-calendar-weekline--open (span)
-  "Open SPAN dates, preserving the selected occurrence across view changes."
+(defun teams4e-calendar-weekline--open (span &optional compact)
+  "Open SPAN dates and retain the selected occurrence.
+When COMPACT is non-nil, leave search and force independent columns."
   (unless (derived-mode-p 'teams4e-calendar-mode 'teams4e-calendar-plan-mode)
     (let ((teams4e-calendar-start-layout 'compact) (teams4e-calendar-default-view 'week))
       (teams4e-calendar)))
   (let* ((owner (teams4e-calendar-plan--owner))
-         (minutes (and (derived-mode-p 'teams4e-calendar-weekline-mode) teams4e-calendar-weekline--minutes))
+         (comparing (derived-mode-p 'teams4e-calendar-weekline-mode))
+         (first (and comparing (< teams4e-calendar-weekline--span 7)
+                     teams4e-calendar-weekline--first))
+         (minutes (and (not compact) comparing teams4e-calendar-weekline--minutes))
          (id (get-text-property (point) 'teams4e-calendar-event))
          (time (or (get-text-property (point) 'teams4e-calendar-row-start)
                    (buffer-local-value 'teams4e-calendar--date owner)))
@@ -635,18 +769,31 @@ Simultaneous starts get separate rows with separate invitation identities."
     (with-current-buffer owner
       (when (eq teams4e-calendar--view 'day) (teams4e-calendar-week)))
     (teams4e-calendar-plan--open owner 'weekline #'teams4e-calendar-weekline-mode)
-    (setq teams4e-calendar-weekline--span span teams4e-calendar-weekline--first nil teams4e-calendar-weekline--preview nil
+    (when compact (setq-local teams4e-calendar-weekline-layout 'compact))
+    (setq teams4e-calendar-weekline--span span teams4e-calendar-weekline--first first
+          teams4e-calendar-weekline--preview nil
           teams4e-calendar-weekline--minutes minutes teams4e-calendar-weekline--clock nil)
     (teams4e-calendar-weekline--render (list 'line day id (float-time time)))))
 
 ;;;###autoload
+(defun teams4e-calendar-compact ()
+  "Open the two-day Compact calendar, even with an aligned preference."
+  (interactive)
+  (teams4e-calendar-weekline--open 2 t))
+
+;;;###autoload
+(defun teams4e-calendar-one-day ()
+  "See one local date at full width."
+  (interactive) (teams4e-calendar-weekline--open 1))
+
+;;;###autoload
 (defun teams4e-calendar-two-days ()
-  "Compare two local dates with a shared start-time axis."
+  "Compare two local dates."
   (interactive) (teams4e-calendar-weekline--open 2))
 
 ;;;###autoload
 (defun teams4e-calendar-three-days ()
-  "Compare three local dates with a shared start-time axis."
+  "Compare three local dates."
   (interactive) (teams4e-calendar-weekline--open 3))
 
 ;;;###autoload
@@ -654,27 +801,45 @@ Simultaneous starts get separate rows with separate invitation identities."
   "Show a strip per day and the selected day's agenda."
   (interactive) (teams4e-calendar-weekline--open 7))
 
+(defconst teams4e-calendar-weekline--keys
+  '(("/" . teams4e-calendar-weekline-find)
+    ("SPC" . teams4e-calendar-weekline-gap)
+    ("TAB" . teams4e-calendar-weekline-preview)
+    ("<tab>" . teams4e-calendar-weekline-preview)
+    ("=" . teams4e-calendar-weekline-toggle-layout)
+    ("H" . teams4e-calendar-plan-earlier) ("L" . teams4e-calendar-plan-later)
+    ("[" . teams4e-calendar-weekline-previous-reply)
+    ("]" . teams4e-calendar-weekline-next-reply)
+    ("{" . teams4e-calendar-weekline-previous-clash)
+    ("}" . teams4e-calendar-weekline-next-clash)
+    ("p" . teams4e-calendar-weekline-previous-gap)
+    ("n" . teams4e-calendar-weekline-next-gap)
+    ("s" . teams4e-calendar-weekline-jump)))
+
 (defvar teams4e-calendar-weekline-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map teams4e-calendar-plan-mode-map)
-    (define-key map (kbd "/") #'teams4e-calendar-weekline-find)
-    (define-key map (kbd "SPC") #'teams4e-calendar-weekline-gap)
     (define-key map [mouse-1] #'teams4e-calendar-weekline-click)
-    (define-key map (kbd "TAB") #'teams4e-calendar-weekline-preview)
-    (define-key map (kbd "<tab>") #'teams4e-calendar-weekline-preview)
     map))
+
+(dolist (binding teams4e-calendar-weekline--keys)
+  (let ((key (kbd (car binding))))
+    (when (eq (lookup-key teams4e-calendar-weekline-mode-map key)
+              (lookup-key teams4e-calendar-plan-mode-map key))
+      (define-key teams4e-calendar-weekline-mode-map key (cdr binding)))))
 
 (define-derived-mode teams4e-calendar-weekline-mode teams4e-calendar-plan-mode "Weekline"
   "Compare calendar days, remaining openings and local scheduling alternatives."
   (setq-local truncate-lines t
               header-line-format
               '(" " (:eval (or (get-text-property (point) 'help-echo)
-                               "2 / 3 Days    7 Weekline    / Openings    TAB Preview    q Agenda"))))
+                               "1/2/3 Days   7 Weekline   / Openings   ? Actions   q Agenda"))))
   (add-hook 'window-size-change-functions #'teams4e-calendar-weekline--resize nil t)
   (when (fboundp 'evil-local-set-key)
     (dolist (state '(normal motion))
-      (dolist (key '("/" "SPC" "TAB" "<tab>"))
-        (evil-local-set-key state (kbd key) (lookup-key teams4e-calendar-weekline-mode-map (kbd key)))))))
+      (dolist (binding teams4e-calendar-weekline--keys)
+        (let ((key (kbd (car binding))))
+          (evil-local-set-key state key (lookup-key teams4e-calendar-weekline-mode-map key)))))))
 
 (with-eval-after-load 'evil
   (evil-set-initial-state 'teams4e-calendar-weekline-mode 'motion)

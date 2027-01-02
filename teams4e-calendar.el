@@ -24,6 +24,8 @@
 (autoload 'teams4e-calendar-planner "teams4e-calendar-plan" nil t)
 (autoload 'teams4e-calendar-invitations "teams4e-calendar-plan" nil t)
 (autoload 'teams4e-calendar-clashes "teams4e-calendar-plan" nil t)
+(autoload 'teams4e-calendar-compact "teams4e-calendar-weekline" nil t)
+(autoload 'teams4e-calendar-one-day "teams4e-calendar-weekline" nil t)
 (autoload 'teams4e-calendar-two-days "teams4e-calendar-weekline" nil t)
 (autoload 'teams4e-calendar-three-days "teams4e-calendar-weekline" nil t)
 (autoload 'teams4e-calendar-weekline "teams4e-calendar-weekline" nil t)
@@ -43,13 +45,13 @@
   :type '(choice (const day) (const week) (const month))
   :group 'teams4e-calendar)
 
-(defcustom teams4e-calendar-start-layout 'compact
-  "Layout for a new calendar.  Toggle the underlying agenda with D.
-Compact keeps each meeting on one row and folds the optional day summaries.
-Detailed shows the range overview, expanded summaries and extra metadata.
-Two days, three days and Weekline open a planner over the compact agenda."
-  :type '(choice (const compact) (const detailed)
-                 (const two-days) (const three-days) (const weekline))
+(defcustom teams4e-calendar-start-layout 'two-days
+  "Layout for a new calendar.  The default compares today and tomorrow.
+One, two or three days and Weekline share the underlying agenda.
+The older `compact' and `detailed' choices open that agenda directly."
+  :type '(choice (const one-day) (const two-days) (const three-days)
+                 (const weekline) (const :tag "Single-column agenda" compact)
+                 (const :tag "Detailed agenda" detailed))
   :group 'teams4e-calendar)
 
 (defcustom teams4e-calendar-refresh-interval 300
@@ -116,6 +118,8 @@ The URL is appended as one argument.  No background-tab guarantee is possible."
 (defvar-local teams4e-calendar--error nil)
 (defvar-local teams4e-calendar--loading nil)
 (defvar-local teams4e-calendar--owner nil)
+(defvar-local teams4e-calendar--active-plan nil
+  "Last planning buffer for this agenda, cleared when returning with q.")
 (defvar-local teams4e-calendar--event-id nil)
 (defvar-local teams4e-calendar--guests-open nil)
 (defvar-local teams4e-calendar--after-render-hook nil)
@@ -2242,6 +2246,7 @@ Follow opens Outlook for manual completion and never sends an RSVP."
                    ("e" . teams4e-calendar-edit)
                    ("D" . teams4e-calendar-toggle-layout)
                    ("P" . teams4e-calendar-planner)
+                   ("1" . teams4e-calendar-one-day)
                    ("2" . teams4e-calendar-two-days)
                    ("3" . teams4e-calendar-three-days)
                    ("7" . teams4e-calendar-weekline)
@@ -2290,7 +2295,7 @@ Read the public mode map so user customizations remain authoritative."
     (dolist (state '(normal motion))
       (dolist (key '("j" "k" "M-j" "M-k" "J" "K" "S" "h" "l" "H" "L"
                      "t" "N" "f" "F" "!" "s" "}" "{" "B" "W" "?" "+" "TAB" "<tab>" "RET"
-                     "a" "r" "A" "C" "T" "v" "o" "O" "P" "2" "3" "7" "i" "X" "D"
+                     "a" "r" "A" "C" "T" "v" "o" "O" "P" "1" "2" "3" "7" "i" "X" "D"
                      "[" "]" "d" "w" "m" "g" "/" "c" "x" "." "G" "q" "e"))
         (evil-local-set-key state (kbd key)
                             (lookup-key teams4e-calendar-mode-map (kbd key)))))))
@@ -2345,7 +2350,7 @@ Read the public mode map so user customizations remain authoritative."
 ;;;###autoload
 (defun teams4e-calendar (&optional refresh)
   "Resume the independent calendar; prefix REFRESH explicitly reloads it.
-The first invocation opens seven days from today by default, without chats."
+Load a rolling week and show today and tomorrow by default, without chats."
   (interactive "P")
   (let ((existing (get-buffer teams4e-calendar--buffer-name))
         (buffer (get-buffer-create teams4e-calendar--buffer-name)))
@@ -2354,19 +2359,25 @@ The first invocation opens seven days from today by default, without chats."
         (teams4e-calendar-mode)
         (setq teams4e-calendar--compact-p (not (eq teams4e-calendar-start-layout 'detailed)))
         (when (and (eq teams4e-calendar--view 'day)
-                   (memq teams4e-calendar-start-layout '(two-days three-days weekline)))
+                   (memq teams4e-calendar-start-layout '(one-day two-days three-days weekline)))
           (setq teams4e-calendar--view 'week)))
       (teams4e-calendar--install-navigation)
       (hl-line-mode 1)
       (unless (timerp teams4e-calendar--timer)
         (setq teams4e-calendar--timer
               (run-at-time 60 60 #'teams4e-calendar--tick buffer))))
-    (pop-to-buffer buffer)
-    (cond ((or refresh (not existing)) (teams4e-calendar-refresh))
-          ((teams4e-calendar--due-p) (teams4e-calendar-refresh t))
-          ((not teams4e-calendar--loading) (teams4e-calendar--render)))
+    (let ((plan (buffer-local-value 'teams4e-calendar--active-plan buffer)))
+      (pop-to-buffer
+       (if (and (buffer-live-p plan)
+                (eq buffer (buffer-local-value 'teams4e-calendar--owner plan)))
+           plan buffer)))
+    (with-current-buffer buffer
+      (cond ((or refresh (not existing)) (teams4e-calendar-refresh))
+            ((teams4e-calendar--due-p) (teams4e-calendar-refresh t))
+            ((not teams4e-calendar--loading) (teams4e-calendar--render))))
     (unless existing
       (pcase teams4e-calendar-start-layout
+        ('one-day (teams4e-calendar-one-day))
         ('two-days (teams4e-calendar-two-days))
         ('three-days (teams4e-calendar-three-days))
         ('weekline (teams4e-calendar-weekline))))))

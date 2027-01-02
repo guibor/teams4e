@@ -7,6 +7,9 @@
 ;;; Code:
 (require 'teams4e-calendar)
 
+(declare-function teams4e-calendar-weekline--compact-p "teams4e-calendar-weekline" ())
+(declare-function teams4e-calendar-weekline--day-view-p "teams4e-calendar-weekline" ())
+
 (defcustom teams4e-calendar-show-overview t
   "Whether to include a compact overview of the loaded agenda range.
 `teams4e-calendar-overview' enables it locally and jumps to it without fetching."
@@ -186,7 +189,8 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
                               ("View: choose calendar" . teams4e-calendar-select)
                               ("View: refresh" . teams4e-calendar-refresh)))))
     (when (or agenda (derived-mode-p 'teams4e-calendar-plan-mode))
-      (let ((views '(("Plan: two days" . teams4e-calendar-two-days)
+      (let ((views '(("Plan: one day" . teams4e-calendar-one-day)
+                     ("Plan: two days" . teams4e-calendar-two-days)
                      ("Plan: three days" . teams4e-calendar-three-days)
                      ("Plan: Weekline" . teams4e-calendar-weekline))))
         (setq actions (append actions (if agenda views (reverse views))))))
@@ -194,7 +198,19 @@ shorter than the agenda's display threshold.  Union occupied time exactly once."
         (append
          (when (derived-mode-p 'teams4e-calendar-weekline-mode)
            (append
-            '(("Plan: find openings / clear search" . teams4e-calendar-weekline-find))
+            '(("Plan: find openings / clear search" . teams4e-calendar-weekline-find)
+              ("Navigate: previous page" . teams4e-calendar-plan-earlier)
+              ("Navigate: next page" . teams4e-calendar-plan-later))
+            (when (teams4e-calendar-weekline--compact-p)
+              '(("Navigate: jump to meeting" . teams4e-calendar-weekline-jump)
+                ("Navigate: next unanswered invitation" . teams4e-calendar-weekline-next-reply)
+                ("Navigate: previous unanswered invitation" . teams4e-calendar-weekline-previous-reply)
+                ("Navigate: next conflict" . teams4e-calendar-weekline-next-clash)
+                ("Navigate: previous conflict" . teams4e-calendar-weekline-previous-clash)
+                ("Navigate: next opening" . teams4e-calendar-weekline-next-gap)
+                ("Navigate: previous opening" . teams4e-calendar-weekline-previous-gap)))
+            (when (teams4e-calendar-weekline--day-view-p)
+              '(("View: compact or time-aligned" . teams4e-calendar-weekline-toggle-layout)))
             (when (and event (teams4e-calendar--editable-p event))
               '(("Plan: preview a move / return" . teams4e-calendar-weekline-preview)))
             (when (or (get-text-property (point) 'teams4e-calendar-gap-after)
